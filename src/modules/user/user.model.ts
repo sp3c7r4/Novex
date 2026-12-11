@@ -1,4 +1,9 @@
-import { sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+	integer,
+	sqliteTable,
+	text,
+	uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import { id, softDelete, timestamps } from "@/models";
 
 /* @info - Email and username are stored lowercase, so the unique indexes are
@@ -12,6 +17,11 @@ export const users = sqliteTable(
 		email: text("email").notNull(),
 		username: text("username").notNull(),
 		passwordHash: text("password_hash"),
+		/* @info - Set when the person finishes onboarding after their first
+		   sign-up. Null means the onboarding page comes before the dashboard. */
+		onboardedAt: integer("onboarded_at", { mode: "timestamp_ms" }),
+		/* What they came to do; answers the onboarding question. */
+		purpose: text("purpose", { enum: ["study", "teach", "team"] }),
 		...timestamps,
 		...softDelete,
 	},
