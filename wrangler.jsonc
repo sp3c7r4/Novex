@@ -7,7 +7,9 @@
 	"observability": { "enabled": true },
 	"vars": {
 		/* Origins allowed to call the API from a browser. */
-		"CORS_ORIGINS": "http://localhost:3002"
+		"CORS_ORIGINS": "http://localhost:3002",
+		/* Where links in emails point (invite, welcome). */
+		"APP_URL": "http://localhost:3002"
 	},
 	"d1_databases": [
 		{

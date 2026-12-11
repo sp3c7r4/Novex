@@ -1,7 +1,8 @@
 import { and, desc, eq, gt, isNull, ne, or } from "drizzle-orm";
 import { sign, verify } from "hono/jwt";
 import { getConfig } from "@/config";
-import { getDb } from "@/db";
+import { getDb, getEnv } from "@/db";
+import { resetCodeEmail, welcomeEmail } from "@/emails";
 import {
 	throwBadRequestError,
 	throwConflictError,
@@ -84,6 +85,13 @@ export class AuthService {
 			passwordHash: await this.encryption.hash(data.password),
 		});
 		const tokens = await this.startSession(user.id, meta);
+		const mail = MailService.getInstance();
+		if (mail.isConfigured()) {
+			await mail.trySend(
+				user.email,
+				welcomeEmail({ name: user.firstName, appUrl: getEnv().APP_URL }),
+			);
+		}
 		return { user: toPublicUser(user), ...tokens };
 	};
 
@@ -296,11 +304,16 @@ export class AuthService {
 			codeHash: await this.codeHash(id, code),
 			expiresAt: new Date(Date.now() + CODE_TTL_MS),
 		});
-		await MailService.getInstance().send({
-			to: email,
-			subject: "Your Novex password reset code",
-			text: `Hi ${user.firstName},\n\nYour code is ${code}. It expires in 15 minutes.\n\nIf you did not ask to reset your password, ignore this email. Your password stays the same.`,
-		});
+		/* A failed send is logged and the answer stays the same, so the reply
+		   never reveals whether the address has an account. */
+		await MailService.getInstance().trySend(
+			email,
+			resetCodeEmail({
+				name: user.firstName,
+				code,
+				expiryMinutes: CODE_TTL_MS / 60_000,
+			}),
+		);
 	};
 
 	/* @info - The latest live code for this email. A wrong guess counts; the

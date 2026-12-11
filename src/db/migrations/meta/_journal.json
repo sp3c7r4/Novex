@@ -36,6 +36,13 @@
       "when": 1796994247719,
       "tag": "0004_chat_comments_shares_account",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796994977164,
+      "tag": "0005_dev_outbox_html",
+      "breakpoints": true
     }
   ]
 }

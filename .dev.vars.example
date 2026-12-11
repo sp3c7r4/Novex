@@ -3,3 +3,10 @@
 JWT_SECRET=
 # Local only: emails go to the dev_outbox table (npm run outbox:local).
 MAIL_MODE=dev-outbox
+# Real email through Amazon SES instead (also set these with `wrangler secret
+# put` on Cloudflare). MAIL_DOMAIN must be verified in that SES region.
+# MAIL_MODE=ses
+# AWS_REGION=
+# AWS_ACCESS_KEY_ID=
+# AWS_SECRET_ACCESS_KEY=
+# MAIL_DOMAIN=

@@ -1,6 +1,7 @@
 import { and, eq, gt } from "drizzle-orm";
 import { getConfig } from "@/config";
-import { getDb } from "@/db";
+import { getDb, getEnv } from "@/db";
+import { inviteEmail } from "@/emails";
 import {
 	throwBadRequestError,
 	throwForbiddenError,
@@ -8,6 +9,7 @@ import {
 	throwNotFoundError,
 } from "@/helpers/errors";
 import type { IInvitePreview, IWorkspaceInvite } from "@/interfaces";
+import { MailService } from "@/modules/mail";
 import { users } from "@/modules/user/user.model";
 import { memberships, workspaces } from "@/modules/workspace/workspace.model";
 import { EncryptionService } from "@/services";
@@ -85,7 +87,46 @@ export class InviteService {
 				.returning();
 			if (row) created.push(await this.toDto(row));
 		}
+		await this.emailInvites(workspaceId, invitedBy, created);
 		return created;
+	};
+
+	/* @info - One email per new invite. Without a mail provider the invites
+	   still exist and the admin can copy the links, so nothing is lost. */
+	private emailInvites = async (
+		workspaceId: string,
+		invitedBy: string,
+		created: IWorkspaceInvite[],
+	) => {
+		const mail = MailService.getInstance();
+		if (created.length === 0 || !mail.isConfigured()) return;
+		const db = getDb();
+		const [[inviter], [workspace]] = await Promise.all([
+			db
+				.select({ first: users.firstName, last: users.lastName })
+				.from(users)
+				.where(eq(users.id, invitedBy))
+				.limit(1),
+			db
+				.select({ name: workspaces.name })
+				.from(workspaces)
+				.where(eq(workspaces.id, workspaceId))
+				.limit(1),
+		]);
+		const appUrl = getEnv().APP_URL;
+		for (const invite of created) {
+			await mail.trySend(
+				invite.email,
+				inviteEmail({
+					inviterName: inviter
+						? `${inviter.first} ${inviter.last}`.trim()
+						: "A workspace admin",
+					workspaceName: workspace?.name ?? "a workspace",
+					link: `${appUrl}/invite/${invite.token}`,
+					expiryDays: INVITE_TTL_MS / 86_400_000,
+				}),
+			);
+		}
 	};
 
 	listPending = async (workspaceId: string) => {

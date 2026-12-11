@@ -6,6 +6,11 @@ declare global {
 		AI?: Ai;
 		AI_SEARCH_INSTANCE?: string;
 		ANSWER_MODEL?: string;
+		/* Email through SES (MAIL_MODE=ses). Secrets: wrangler secret put. */
+		AWS_REGION?: string;
+		AWS_ACCESS_KEY_ID?: string;
+		AWS_SECRET_ACCESS_KEY?: string;
+		MAIL_DOMAIN?: string;
 	}
 }
 
