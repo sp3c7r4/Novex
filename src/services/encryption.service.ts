@@ -64,6 +64,21 @@ export class EncryptionService {
 			.replaceAll("/", "_")
 			.replaceAll("=", "");
 
+	/* HMAC-SHA256, base64url: deterministic secrets derived from an id. */
+	hmac = async (secret: string, value: string) => {
+		const key = await crypto.subtle.importKey(
+			"raw",
+			enc.encode(secret),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["sign"],
+		);
+		return b64(await crypto.subtle.sign("HMAC", key, enc.encode(value)))
+			.replaceAll("+", "-")
+			.replaceAll("/", "_")
+			.replaceAll("=", "");
+	};
+
 	timingSafeEqual = (a: Uint8Array, b: Uint8Array) => {
 		if (a.length !== b.length) return false;
 		let diff = 0;

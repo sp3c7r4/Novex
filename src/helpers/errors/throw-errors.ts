@@ -3,6 +3,7 @@ import {
 	ConflictError,
 	ForbiddenError,
 	InternalServerError,
+	LockedError,
 	NotFoundError,
 	RateLimitError,
 	UnauthorizedError,
@@ -34,4 +35,8 @@ export const throwConflictError = (message: string): never => {
 
 export const throwRateLimitError = (message: string): never => {
 	throw new RateLimitError(message);
+};
+
+export const throwLockedError = (message: string): never => {
+	throw new LockedError(message);
 };

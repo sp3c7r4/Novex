@@ -43,6 +43,25 @@ for (const [id, first, last, email, username] of people) {
 	);
 }
 
+/* Demo workspaces with the ids the frontend's remaining mock data (files,
+   chats, comments) still uses. */
+rows.push(
+	`INSERT OR IGNORE INTO workspaces (id, name, slug, locked, created_by, created_at, updated_at) VALUES ('ws-bio', 'Biology 101', 'biology-101', 0, 'u-ada', ${now}, ${now});`,
+	`INSERT OR IGNORE INTO workspaces (id, name, slug, locked, created_by, created_at, updated_at) VALUES ('ws-res', 'Research Methods', 'research-methods', 0, 'u-grace', ${now}, ${now});`,
+);
+const members = [
+	["ws-bio", "u-ada", "admin"],
+	["ws-bio", "u-grace", "member"],
+	["ws-bio", "u-kemi", "member"],
+	["ws-res", "u-grace", "admin"],
+	["ws-res", "u-ada", "member"],
+];
+for (const [ws, user, role] of members) {
+	rows.push(
+		`INSERT OR IGNORE INTO memberships (id, workspace_id, user_id, role, created_at, updated_at) VALUES ('m-${ws}-${user}', '${ws}', '${user}', '${role}', ${now}, ${now});`,
+	);
+}
+
 const file = join(tmpdir(), "novex-seed-local.sql");
 writeFileSync(file, rows.join("\n"));
 execFileSync(
