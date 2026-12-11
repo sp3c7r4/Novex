@@ -12,4 +12,13 @@ export const AuthMessage = {
 	LOCKED: "Too many attempts. Try again in a few minutes.",
 	NO_REFRESH: "You are signed out. Please sign in again.",
 	USER_GONE: "This account no longer exists.",
+	RESET_SENT:
+		"If an account uses that email, we sent it a 6-digit code. It expires in 15 minutes.",
+	RESET_UNAVAILABLE:
+		"Password reset by email is not available yet. Contact support.",
+	RESET_TOO_MANY: "Too many reset requests. Try again in a few minutes.",
+	CODE_INVALID: "That code is wrong or has expired. Request a new one.",
+	CODE_OK: "Code accepted. Choose a new password.",
+	RESET_TOKEN_INVALID: "This reset session has expired. Start again.",
+	RESET_DONE: "Password changed. Sign in with your new password.",
 } as const;

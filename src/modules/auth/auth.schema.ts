@@ -23,5 +23,22 @@ export const loginSchema = z.object({
 	password: z.string().min(1, "Required").max(128),
 });
 
+export const forgotPasswordSchema = z.object({
+	email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+});
+
+export const verifyResetCodeSchema = z.object({
+	email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+	code: z
+		.string()
+		.trim()
+		.regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+
+export const resetPasswordSchema = z.object({
+	resetToken: z.string().min(20).max(2000),
+	password: signupSchema.shape.password,
+});
+
 export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;

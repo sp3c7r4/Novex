@@ -22,6 +22,7 @@ export default defineConfig(async () => {
 					bindings: {
 						TEST_MIGRATIONS: migrations,
 						JWT_SECRET: "test-only-secret-not-used-anywhere-else",
+						MAIL_MODE: "dev-outbox",
 					},
 				},
 			}),

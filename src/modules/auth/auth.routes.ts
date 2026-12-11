@@ -3,7 +3,13 @@ import { serviceHealthCheck } from "@/helpers";
 import { metadataGrabber } from "@/middlewares";
 import { JwtService, ZodEngine } from "@/services";
 import { AuthController } from "./auth.controller";
-import { loginSchema, signupSchema } from "./auth.schema";
+import {
+	forgotPasswordSchema,
+	loginSchema,
+	resetPasswordSchema,
+	signupSchema,
+	verifyResetCodeSchema,
+} from "./auth.schema";
 
 export const authRouter = new Hono<{ Bindings: Env }>({ strict: true });
 const authController = AuthController.getInstance();
@@ -26,6 +32,24 @@ authRouter.post(
 	zodEngine.validate.body(loginSchema),
 	metadataGrabber,
 	authController.login,
+);
+
+/* Forgot password: email -> 6-digit code -> short-lived reset token. */
+authRouter.post(
+	"/forgot-password",
+	zodEngine.validate.body(forgotPasswordSchema),
+	metadataGrabber,
+	authController.forgotPassword,
+);
+authRouter.post(
+	"/verify-reset-code",
+	zodEngine.validate.body(verifyResetCodeSchema),
+	authController.verifyResetCode,
+);
+authRouter.post(
+	"/reset-password",
+	zodEngine.validate.body(resetPasswordSchema),
+	authController.resetPassword,
 );
 
 /* Reads the httpOnly cookie, so it works without an access token. */

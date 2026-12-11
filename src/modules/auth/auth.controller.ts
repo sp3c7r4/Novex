@@ -89,6 +89,31 @@ export class AuthController {
 		return sendSuccessResponse(c, { message: AuthMessage.LOGOUT_ALL_OK });
 	};
 
+	forgotPassword = async (c: Context) => {
+		const { email } = (c.req as any).valid("json") as { email: string };
+		await this.authService.forgotPassword(email, c.get("clientMetadata"));
+		return sendSuccessResponse(c, { message: AuthMessage.RESET_SENT });
+	};
+
+	verifyResetCode = async (c: Context) => {
+		const { email, code } = (c.req as any).valid("json") as {
+			email: string;
+			code: string;
+		};
+		const { resetToken } = await this.authService.verifyResetCode(email, code);
+		return sendSuccessResponse(c, { message: AuthMessage.CODE_OK, resetToken });
+	};
+
+	resetPassword = async (c: Context) => {
+		const { resetToken, password } = (c.req as any).valid("json") as {
+			resetToken: string;
+			password: string;
+		};
+		await this.authService.resetPassword(resetToken, password);
+		clearRefreshCookie(c);
+		return sendSuccessResponse(c, { message: AuthMessage.RESET_DONE });
+	};
+
 	me = async (c: Context) => {
 		const user = await this.authService.me(c.get("authData").userId);
 		return sendSuccessResponse(c, { message: AuthMessage.ME_OK, user });

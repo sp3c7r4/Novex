@@ -12,7 +12,8 @@
 		"cf-typegen": "wrangler types",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate:local": "wrangler d1 migrations apply novex --local",
-		"seed:local": "node scripts/seed-local.mjs"
+		"seed:local": "node scripts/seed-local.mjs",
+		"outbox:local": "wrangler d1 execute novex --local --command \"SELECT datetime(created_at/1000, 'unixepoch') AS sent, \\\"to\\\", subject, body FROM dev_outbox ORDER BY created_at DESC LIMIT 5\""
 	},
 	"dependencies": {
 		"@hono/zod-validator": "^0.9.1",

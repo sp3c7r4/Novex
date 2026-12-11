@@ -69,6 +69,10 @@ export class JwtService {
 			);
 		}
 
+		/* A reset token is not a session: it has no sid and a purpose claim. */
+		if (payload.purpose || typeof payload.sid !== "string")
+			return throwUnauthorizedError("Invalid token");
+
 		const [session] = await getDb()
 			.select({ id: authSessions.id })
 			.from(authSessions)

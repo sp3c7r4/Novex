@@ -1,3 +1,5 @@
 # Secrets for `wrangler dev`. Copy to .dev.vars (never committed) and fill in.
 # Cloudflare: `wrangler secret put JWT_SECRET` before the first deploy.
 JWT_SECRET=
+# Local only: emails go to the dev_outbox table (npm run outbox:local).
+MAIL_MODE=dev-outbox

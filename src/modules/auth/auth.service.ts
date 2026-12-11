@@ -1,23 +1,33 @@
-import { and, eq, isNull, ne, or } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, ne, or } from "drizzle-orm";
+import { sign, verify } from "hono/jwt";
 import { getConfig } from "@/config";
 import { getDb } from "@/db";
 import {
+	throwBadRequestError,
 	throwConflictError,
 	throwRateLimitError,
+	throwServiceUnavailableError,
 	throwUnauthorizedError,
 } from "@/helpers/errors";
 import type { IClientMetadata } from "@/interfaces";
+import { MailService } from "@/modules/mail";
 import { toPublicUser, UserRepository, users } from "@/modules/user";
 import { EncryptionService, JwtService } from "@/services";
 import { AuthMessage } from "./auth.message";
 import type { LoginInput, SignupInput } from "./auth.schema";
 import { authAttempts, authSessions } from "./auth-session.model";
+import { passwordResets } from "./password-reset.model";
 
 /* Two tabs refreshing together within this window is a race, not theft. */
 const ROTATION_GRACE_MS = 45_000;
 const LOCK_MS = 15 * 60_000;
 const IDENTIFIER_LIMIT = 5;
 const IP_LIMIT = 20;
+const CODE_TTL_MS = 15 * 60_000;
+const CODE_MAX_ATTEMPTS = 5;
+const RESET_TOKEN_TTL_S = 10 * 60;
+const RESET_EMAIL_LIMIT = 3;
+const RESET_IP_LIMIT = 10;
 
 export class AuthService {
 	private static instance: AuthService;
@@ -239,6 +249,149 @@ export class AuthService {
 					isNull(authSessions.revokedAt),
 				),
 			);
+	};
+
+	/* ---------- Forgot password (6-digit code by email) ---------- */
+
+	private codeHash = (resetId: string, code: string) =>
+		this.encryption.hmac(getConfig().jwt.secret, `reset:${resetId}:${code}`);
+
+	/* @info - Always the same answer whether or not the account exists, so it
+	   cannot be used to find out who has one. Limited per typed email and per
+	   IP. A new code replaces any earlier one. */
+	forgotPassword = async (email: string, meta: IClientMetadata) => {
+		if (!MailService.getInstance().isConfigured())
+			throwServiceUnavailableError(AuthMessage.RESET_UNAVAILABLE);
+
+		const emailKey = `fp:${email}`;
+		const ipKey = `fp-ip:${meta.ipAddress || "unknown"}`;
+		const [byEmail, byIp] = await Promise.all([
+			this.budget(emailKey),
+			this.budget(ipKey),
+		]);
+		if (byEmail.count >= RESET_EMAIL_LIMIT || byIp.count >= RESET_IP_LIMIT)
+			throwRateLimitError(AuthMessage.RESET_TOO_MANY);
+		await this.recordFailure(emailKey, RESET_EMAIL_LIMIT);
+		await this.recordFailure(ipKey, RESET_IP_LIMIT);
+
+		const user = await this.userRepo.findOne(eq(users.email, email));
+		if (!user?.passwordHash) return;
+
+		const db = getDb();
+		await db
+			.update(passwordResets)
+			.set({ usedAt: new Date() })
+			.where(
+				and(eq(passwordResets.userId, user.id), isNull(passwordResets.usedAt)),
+			);
+
+		const id = crypto.randomUUID();
+		const code = String(
+			crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000,
+		).padStart(6, "0");
+		await db.insert(passwordResets).values({
+			id,
+			userId: user.id,
+			email,
+			codeHash: await this.codeHash(id, code),
+			expiresAt: new Date(Date.now() + CODE_TTL_MS),
+		});
+		await MailService.getInstance().send({
+			to: email,
+			subject: "Your Novex password reset code",
+			text: `Hi ${user.firstName},\n\nYour code is ${code}. It expires in 15 minutes.\n\nIf you did not ask to reset your password, ignore this email. Your password stays the same.`,
+		});
+	};
+
+	/* @info - The latest live code for this email. A wrong guess counts; the
+	   fifth kills the code. Success hands back a short-lived reset token. */
+	verifyResetCode = async (email: string, code: string) => {
+		const db = getDb();
+		const [reset] = await db
+			.select()
+			.from(passwordResets)
+			.where(
+				and(
+					eq(passwordResets.email, email),
+					isNull(passwordResets.usedAt),
+					gt(passwordResets.expiresAt, new Date()),
+				),
+			)
+			.orderBy(desc(passwordResets.createdAt))
+			.limit(1);
+		if (!reset || reset.attempts >= CODE_MAX_ATTEMPTS)
+			return throwBadRequestError(AuthMessage.CODE_INVALID);
+
+		const expected = await this.codeHash(reset.id, code);
+		const ok = this.encryption.timingSafeEqual(
+			new TextEncoder().encode(expected),
+			new TextEncoder().encode(reset.codeHash),
+		);
+		if (!ok) {
+			await db
+				.update(passwordResets)
+				.set({ attempts: reset.attempts + 1 })
+				.where(eq(passwordResets.id, reset.id));
+			return throwBadRequestError(AuthMessage.CODE_INVALID);
+		}
+
+		await db
+			.update(passwordResets)
+			.set({ verifiedAt: new Date() })
+			.where(eq(passwordResets.id, reset.id));
+		const now = Math.floor(Date.now() / 1000);
+		const { jwt } = getConfig();
+		const resetToken = await sign(
+			{
+				sub: reset.userId,
+				rid: reset.id,
+				purpose: "password-reset",
+				iss: jwt.issuer,
+				iat: now,
+				exp: now + RESET_TOKEN_TTL_S,
+			},
+			jwt.secret,
+			"HS256",
+		);
+		return { resetToken };
+	};
+
+	/* @info - Sets the password once per verified code, then signs the account
+	   out everywhere (Hive's invalidateAllTokens). */
+	resetPassword = async (resetToken: string, password: string) => {
+		const { jwt } = getConfig();
+		let payload: Record<string, unknown>;
+		try {
+			payload = await verify(resetToken, jwt.secret, {
+				alg: "HS256",
+				iss: jwt.issuer,
+			});
+		} catch {
+			return throwBadRequestError(AuthMessage.RESET_TOKEN_INVALID);
+		}
+		if (payload.purpose !== "password-reset" || typeof payload.rid !== "string")
+			return throwBadRequestError(AuthMessage.RESET_TOKEN_INVALID);
+
+		const db = getDb();
+		const [reset] = await db
+			.select()
+			.from(passwordResets)
+			.where(eq(passwordResets.id, payload.rid))
+			.limit(1);
+		if (!reset?.verifiedAt || reset.usedAt || reset.userId !== payload.sub)
+			return throwBadRequestError(AuthMessage.RESET_TOKEN_INVALID);
+
+		await db
+			.update(passwordResets)
+			.set({ usedAt: new Date() })
+			.where(eq(passwordResets.id, reset.id));
+		await this.userRepo.update(reset.userId, {
+			passwordHash: await this.encryption.hash(password),
+		});
+		await this.logoutAll(reset.userId);
+		await db
+			.delete(authAttempts)
+			.where(eq(authAttempts.key, `u:${reset.email}`));
 	};
 
 	me = async (userId: string) => {

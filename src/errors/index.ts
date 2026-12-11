@@ -5,4 +5,5 @@ export * from "./InternalServer";
 export * from "./Locked";
 export * from "./NotFound";
 export * from "./RateLimit";
+export * from "./ServiceUnavailable";
 export * from "./Unauthorized";

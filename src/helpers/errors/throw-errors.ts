@@ -6,6 +6,7 @@ import {
 	LockedError,
 	NotFoundError,
 	RateLimitError,
+	ServiceUnavailableError,
 	UnauthorizedError,
 } from "@/errors";
 
@@ -39,4 +40,8 @@ export const throwRateLimitError = (message: string): never => {
 
 export const throwLockedError = (message: string): never => {
 	throw new LockedError(message);
+};
+
+export const throwServiceUnavailableError = (message: string): never => {
+	throw new ServiceUnavailableError(message);
 };
