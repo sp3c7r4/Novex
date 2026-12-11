@@ -407,6 +407,22 @@ export class AuthService {
 			.where(eq(authAttempts.key, `u:${reset.email}`));
 	};
 
+	/* @info - Finishes onboarding once. A second call keeps the first answer
+	   and date (it cannot reset or rewrite them). */
+	completeOnboarding = async (
+		userId: string,
+		purpose: "study" | "teach" | "team",
+	) => {
+		const user = await this.userRepo.findById(userId);
+		if (!user) return throwUnauthorizedError(AuthMessage.USER_GONE);
+		if (user.onboardedAt) return toPublicUser(user);
+		const updated = await this.userRepo.update(userId, {
+			onboardedAt: new Date(),
+			purpose,
+		});
+		return toPublicUser(updated ?? user);
+	};
+
 	me = async (userId: string) => {
 		const user = await this.userRepo.findById(userId);
 		if (!user) return throwUnauthorizedError(AuthMessage.USER_GONE);

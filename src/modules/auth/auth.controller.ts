@@ -114,6 +114,17 @@ export class AuthController {
 		return sendSuccessResponse(c, { message: AuthMessage.RESET_DONE });
 	};
 
+	onboarding = async (c: Context) => {
+		const { purpose } = (c.req as any).valid("json") as {
+			purpose: "study" | "teach" | "team";
+		};
+		const user = await this.authService.completeOnboarding(
+			c.get("authData").userId,
+			purpose,
+		);
+		return sendSuccessResponse(c, { message: AuthMessage.ONBOARDED, user });
+	};
+
 	me = async (c: Context) => {
 		const user = await this.authService.me(c.get("authData").userId);
 		return sendSuccessResponse(c, { message: AuthMessage.ME_OK, user });

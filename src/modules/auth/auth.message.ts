@@ -12,6 +12,7 @@ export const AuthMessage = {
 	LOCKED: "Too many attempts. Try again in a few minutes.",
 	NO_REFRESH: "You are signed out. Please sign in again.",
 	USER_GONE: "This account no longer exists.",
+	ONBOARDED: "You are all set. Welcome to Novex.",
 	RESET_SENT:
 		"If an account uses that email, we sent it a 6-digit code. It expires in 15 minutes.",
 	RESET_UNAVAILABLE:

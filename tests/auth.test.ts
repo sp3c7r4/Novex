@@ -209,3 +209,69 @@ describe("logout", () => {
 		).toBe(200);
 	});
 });
+
+describe("onboarding", () => {
+	it("starts a new account un-onboarded and finishes once, keeping the first answer", async () => {
+		const { accessToken, body } = await signUp();
+		expect(body.data.user).toMatchObject({ onboarded: false });
+		expect(body.data.user).not.toHaveProperty("purpose");
+
+		const me = async () =>
+			(
+				(await (
+					await call("/api/v1/auth/me", { headers: bearer(accessToken) })
+				).json()) as any
+			).data.user;
+		expect((await me()).onboarded).toBe(false);
+
+		const done = await call("/api/v1/auth/onboarding", {
+			...json({ purpose: "teach" }),
+			headers: {
+				"Content-Type": "application/json",
+				...bearer(accessToken),
+			},
+		});
+		expect(done.status).toBe(200);
+		expect(((await done.json()) as any).data.user).toMatchObject({
+			onboarded: true,
+			purpose: "teach",
+		});
+		expect(await me()).toMatchObject({ onboarded: true, purpose: "teach" });
+
+		const again = await call("/api/v1/auth/onboarding", {
+			...json({ purpose: "study" }),
+			headers: {
+				"Content-Type": "application/json",
+				...bearer(accessToken),
+			},
+		});
+		expect(again.status).toBe(200);
+		expect(await me()).toMatchObject({ purpose: "teach" });
+	});
+
+	it("needs a signed-in user and a valid choice", async () => {
+		expect(
+			(await call("/api/v1/auth/onboarding", json({ purpose: "study" })))
+				.status,
+		).toBe(401);
+		const { accessToken } = await signUp();
+		const bad = await call("/api/v1/auth/onboarding", {
+			...json({ purpose: "other" }),
+			headers: {
+				"Content-Type": "application/json",
+				...bearer(accessToken),
+			},
+		});
+		expect(bad.status).toBe(400);
+		expect(Object.keys(((await bad.json()) as any).error)).toContain("purpose");
+	});
+
+	it("shows an existing user as onboarded after login", async () => {
+		const { person } = await signUp();
+		const res = await call(
+			"/api/v1/auth/login",
+			json({ identifier: person.email, password: person.password }),
+		);
+		expect(((await res.json()) as any).data.user.onboarded).toBe(false);
+	});
+});

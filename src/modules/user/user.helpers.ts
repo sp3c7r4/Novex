@@ -9,4 +9,6 @@ export const toPublicUser = (user: UserRow): IPublicUser => ({
 	email: user.email,
 	username: user.username,
 	createdAt: user.createdAt.toISOString(),
+	onboarded: user.onboardedAt != null,
+	...(user.purpose && { purpose: user.purpose }),
 });

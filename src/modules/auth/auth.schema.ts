@@ -40,5 +40,9 @@ export const resetPasswordSchema = z.object({
 	password: signupSchema.shape.password,
 });
 
+export const onboardingSchema = z.object({
+	purpose: z.enum(["study", "teach", "team"], "Choose one"),
+});
+
 export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;

@@ -6,6 +6,7 @@ import { AuthController } from "./auth.controller";
 import {
 	forgotPasswordSchema,
 	loginSchema,
+	onboardingSchema,
 	resetPasswordSchema,
 	signupSchema,
 	verifyResetCodeSchema,
@@ -58,5 +59,10 @@ authRouter.post("/refresh", authController.refresh);
 authRouter.use(jwtService.validateToken);
 
 authRouter.get("/me", authController.me);
+authRouter.post(
+	"/onboarding",
+	zodEngine.validate.body(onboardingSchema),
+	authController.onboarding,
+);
 authRouter.post("/logout", authController.logout);
 authRouter.post("/logout-all", authController.logoutAll);

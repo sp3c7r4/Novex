@@ -21,6 +21,9 @@ export interface IPublicUser {
 	email: string;
 	username: string;
 	createdAt: string;
+	/** false until the onboarding page is finished */
+	onboarded: boolean;
+	purpose?: "study" | "teach" | "team";
 }
 
 export interface IClientMetadata {
