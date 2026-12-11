@@ -1,5 +1,5 @@
 import { and, count, eq, inArray, ne } from "drizzle-orm";
-import { getDb } from "@/db";
+import { getDb, getEnv } from "@/db";
 import {
 	throwBadRequestError,
 	throwConflictError,
@@ -8,6 +8,7 @@ import {
 	throwNotFoundError,
 } from "@/helpers/errors";
 import type { IWorkspace, IWorkspaceMember } from "@/interfaces";
+import { files } from "@/modules/file/file.model";
 import { InviteService } from "@/modules/invite/invite.service";
 import { users } from "@/modules/user/user.model";
 import { WorkspaceMessage } from "./workspace.message";
@@ -35,21 +36,36 @@ export class WorkspaceService {
 
 	private constructor() {}
 
-	private memberCounts = async (ids: string[]) => {
-		if (ids.length === 0) return new Map<string, number>();
-		const rows = await getDb()
-			.select({ id: memberships.workspaceId, n: count() })
-			.from(memberships)
-			.where(inArray(memberships.workspaceId, ids))
-			.groupBy(memberships.workspaceId);
-		return new Map(rows.map((r) => [r.id, Number(r.n)]));
+	/* Member and file counts for many workspaces in two grouped queries. */
+	private counts = async (ids: string[]) => {
+		const out = new Map<string, { members: number; files: number }>();
+		if (ids.length === 0) return out;
+		const db = getDb();
+		const [m, f] = await Promise.all([
+			db
+				.select({ id: memberships.workspaceId, n: count() })
+				.from(memberships)
+				.where(inArray(memberships.workspaceId, ids))
+				.groupBy(memberships.workspaceId),
+			db
+				.select({ id: files.workspaceId, n: count() })
+				.from(files)
+				.where(inArray(files.workspaceId, ids))
+				.groupBy(files.workspaceId),
+		]);
+		for (const id of ids) out.set(id, { members: 0, files: 0 });
+		for (const r of m) out.set(r.id, { members: Number(r.n), files: 0 });
+		for (const r of f) {
+			const entry = out.get(r.id);
+			if (entry) entry.files = Number(r.n);
+		}
+		return out;
 	};
 
-	/* shortcut: fileCount is 0 until Stage 3 adds the files table. */
 	private toDto = (
 		row: WorkspaceRow,
 		role: WorkspaceRole,
-		memberCount: number,
+		tally: { members: number; files: number } | undefined,
 	): IWorkspace => ({
 		workspaceId: row.id,
 		id: row.id,
@@ -57,8 +73,8 @@ export class WorkspaceService {
 		slug: row.slug,
 		locked: row.locked,
 		role,
-		memberCount,
-		fileCount: 0,
+		memberCount: tally?.members ?? 0,
+		fileCount: tally?.files ?? 0,
 		...(row.logoUrl && { logoUrl: row.logoUrl }),
 		createdAt: row.createdAt.toISOString(),
 	});
@@ -70,9 +86,9 @@ export class WorkspaceService {
 			.innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
 			.where(eq(memberships.userId, userId))
 			.orderBy(workspaces.createdAt);
-		const counts = await this.memberCounts(rows.map((r) => r.workspace.id));
+		const counts = await this.counts(rows.map((r) => r.workspace.id));
 		return rows.map((r) =>
-			this.toDto(r.workspace, r.role, counts.get(r.workspace.id) ?? 0),
+			this.toDto(r.workspace, r.role, counts.get(r.workspace.id)),
 		);
 	};
 
@@ -101,8 +117,8 @@ export class WorkspaceService {
 			return row.locked
 				? throwLockedError(WorkspaceMessage.LOCKED)
 				: throwForbiddenError(WorkspaceMessage.NO_ACCESS);
-		const counts = await this.memberCounts([row.id]);
-		return this.toDto(row, mine.role, counts.get(row.id) ?? 0);
+		const counts = await this.counts([row.id]);
+		return this.toDto(row, mine.role, counts.get(row.id));
 	};
 
 	isSlugAvailable = async (slug: string, excludeId?: string) => {
@@ -156,9 +172,21 @@ export class WorkspaceService {
 		return this.getBySlug(row.slug, userId);
 	};
 
-	/* Memberships and invites go with it (ON DELETE CASCADE). */
+	/* Rows go with it (ON DELETE CASCADE); the stored files are removed from
+	   R2 too, page by page, so nothing is left behind. */
 	remove = async (workspaceId: string) => {
 		await getDb().delete(workspaces).where(eq(workspaces.id, workspaceId));
+		const bucket = getEnv().FILES;
+		let cursor: string | undefined;
+		do {
+			const page = await bucket.list({
+				prefix: `workspaces/${workspaceId}/`,
+				cursor,
+			});
+			if (page.objects.length > 0)
+				await bucket.delete(page.objects.map((o) => o.key));
+			cursor = page.truncated ? page.cursor : undefined;
+		} while (cursor);
 	};
 
 	/* @info - Emails are for admins only (NOVEX roles table). */

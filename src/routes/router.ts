@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { getDb } from "@/db";
 import { sendSuccessResponse } from "@/helpers";
 import { authRouter } from "@/modules/auth";
+import { fileRouter } from "@/modules/file";
 import { inviteRouter } from "@/modules/invite";
 import { workspaceRouter } from "@/modules/workspace";
 
@@ -18,5 +19,6 @@ router.get("/", async (c) => {
 });
 
 router.route("/auth", authRouter);
+router.route("/workspaces/:id/files", fileRouter);
 router.route("/workspaces", workspaceRouter);
 router.route("/invites", inviteRouter);

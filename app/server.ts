@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import type { IFileJob } from "@/interfaces";
 import { dbContext, errorHandler, routeNotFound } from "@/middlewares";
+import { handleFileQueue } from "@/modules/file";
 import { router } from "@/routes";
 
 /* @info - Hive's app/server.ts as a Worker. No serve(), ports or process
@@ -25,4 +27,8 @@ app.route("/api/v1", router);
 app.notFound(routeNotFound);
 app.onError(errorHandler);
 
-export default app satisfies ExportedHandler<Env>;
+export default {
+	fetch: app.fetch,
+	/* Cloudflare Queues consumer: file checks after upload. */
+	queue: handleFileQueue,
+} satisfies ExportedHandler<Env, IFileJob>;

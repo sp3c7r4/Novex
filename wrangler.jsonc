@@ -18,5 +18,15 @@
 			"database_id": "00000000-0000-0000-0000-000000000000",
 			"migrations_dir": "src/db/migrations"
 		}
-	]
+	],
+	/* Local: wrangler dev simulates both. Cloudflare: create the bucket and the
+	   queue (wrangler r2 bucket create novex-files, wrangler queues create
+	   novex-files) before the first deploy. */
+	"r2_buckets": [{ "binding": "FILES", "bucket_name": "novex-files" }],
+	"queues": {
+		"producers": [{ "binding": "FILE_QUEUE", "queue": "novex-files" }],
+		"consumers": [
+			{ "queue": "novex-files", "max_batch_size": 10, "max_retries": 3 }
+		]
+	}
 }
