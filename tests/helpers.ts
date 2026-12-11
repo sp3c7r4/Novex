@@ -42,3 +42,52 @@ export const signUp = async (person = newPerson()) => {
 		cookie: refreshCookieFrom(res),
 	};
 };
+
+export const bearer = (token: string, extra: RequestInit = {}) => ({
+	...extra,
+	headers: { ...(extra.headers ?? {}), Authorization: `Bearer ${token}` },
+});
+
+let wsSeq = 0;
+/* An admin, a member who joined by invite, an outsider, and their workspace. */
+export const team = async () => {
+	const admin = await signUp();
+	const member = await signUp();
+	const outsider = await signUp();
+	const ws = await call(
+		"/api/v1/workspaces",
+		bearer(
+			admin.accessToken,
+			json({
+				name: "Team",
+				slug: `team-${Date.now().toString(36)}-${++wsSeq}`,
+			}),
+		),
+	);
+	const workspace = ((await ws.json()) as any).data.workspace;
+	const inv = await call(
+		`/api/v1/workspaces/${workspace.id}/invites`,
+		bearer(admin.accessToken, json({ emails: [member.person.email] })),
+	);
+	const token = ((await inv.json()) as any).data.invites[0].token;
+	await call(
+		`/api/v1/invites/${token}/accept`,
+		bearer(member.accessToken, json({})),
+	);
+	return { admin, member, outsider, workspace };
+};
+
+/* Splits a text/event-stream body into { event, data } items. */
+export const readSse = async (res: Response) =>
+	(await res.text())
+		.split("\n\n")
+		.filter((block) => block.trim())
+		.map((block) => {
+			const event = block.match(/^event: (.+)$/m)?.[1] ?? "message";
+			const data = block
+				.split("\n")
+				.filter((l) => l.startsWith("data: "))
+				.map((l) => l.slice(6))
+				.join("\n");
+			return { event, data: data ? JSON.parse(data) : null };
+		});
