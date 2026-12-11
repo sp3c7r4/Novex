@@ -52,6 +52,26 @@ const setup = async (ai: ReturnType<typeof fakeAi>) => {
 	return { ask };
 };
 
+/* A chat with no AI or vector binding at all (local mode). */
+const setupNoModel = async () => {
+	const e = env as unknown as Env;
+	const t = await team();
+	const chatRes = await app.request(
+		`http://localhost/api/v1/workspaces/${t.workspace.id}/chats`,
+		bearer(t.member.accessToken, { method: "POST" }),
+		e,
+	);
+	const chat = ((await chatRes.json()) as any).data.thread;
+	return async (content: string) =>
+		readSse(
+			await app.request(
+				`http://localhost/api/v1/workspaces/${t.workspace.id}/chats/${chat.id}/messages`,
+				bearer(t.member.accessToken, json({ content })),
+				e,
+			),
+		);
+};
+
 describe("answers from the model", () => {
 	it("streams the model's words and gives it only the passages and the question", async () => {
 		const ai = fakeAi({ reply: "In metaphase the chromosomes line up [[1]]." });
@@ -71,16 +91,57 @@ describe("answers from the model", () => {
 		const prompt = JSON.stringify(ai.modelCalls[0]?.input);
 		expect(prompt).toContain("[1] Mitosis.md (Mitosis)");
 		expect(prompt).toContain("During metaphase the chromosomes line up");
-		expect(prompt).toContain("Answer ONLY from the numbered sources");
+		expect(prompt).toContain("ONLY the numbered sources below");
+		expect(prompt).toContain("do not add examples");
 		expect(prompt).toContain("three short recall questions");
 		expect(ai.modelCalls[0]?.input.temperature).toBe(0.2);
 	});
 
-	it("makes no model call when the files do not cover the question", async () => {
+	it("answers directly, not grounded and without citations, when the files do not cover it", async () => {
+		const ai = fakeAi({ reply: "Hi! Ask me anything about your files." });
+		const { ask } = await setup(ai);
+		const events = await ask("hi");
+		const text = events
+			.filter((e) => e.event === "token")
+			.map((e) => e.data.text)
+			.join("");
+		expect(text).toBe("Hi! Ask me anything about your files.");
+		expect(events.find((e) => e.event === "citations")?.data).toMatchObject({
+			grounded: false,
+			citations: [],
+		});
+		expect(events.at(-1)?.data.message).toMatchObject({
+			grounded: false,
+			content: text,
+			status: "done",
+		});
+
+		expect(ai.modelCalls).toHaveLength(1);
+		const prompt = JSON.stringify(ai.modelCalls[0]?.input);
+		expect(prompt).toContain("do not contain anything about this message");
+		expect(prompt).toContain("do not use [[n]] citations");
+		expect(prompt).not.toContain("Sources:");
+		expect(
+			ai.modelCalls[0]?.input.max_tokens ??
+				ai.modelCalls[0]?.input.maxOutputTokens ??
+				350,
+		).toBeLessThanOrEqual(350);
+	});
+
+	it("is the strict expert tutor when the files do cover it", async () => {
 		const ai = fakeAi();
 		const { ask } = await setup(ai);
-		const events = await ask("who won the football world cup in 1998");
-		expect(ai.modelCalls).toHaveLength(0);
+		await ask(Q);
+		const prompt = JSON.stringify(ai.modelCalls[0]?.input);
+		expect(prompt).toContain("expert tutor");
+		expect(prompt).toContain("ONLY the numbered sources");
+		expect(prompt).not.toContain("do not contain anything about this message");
+	});
+
+	it("says nothing when no model is bound and nothing matches", async () => {
+		const noModel = await setupNoModel();
+		const events = await noModel("hi");
+		expect(events.filter((e) => e.event === "token")).toHaveLength(0);
 		expect(events.at(-1)?.data.message).toMatchObject({
 			grounded: false,
 			content: "",

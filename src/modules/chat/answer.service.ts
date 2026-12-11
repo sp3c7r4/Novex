@@ -3,7 +3,28 @@ import type { ChatMode, IChunk } from "@/interfaces";
 
 /* Cloudflare retired Llama 3.1 8B on 2026-05-30; this is the cheapest current
    instruction model in `wrangler ai models list`. Override with ANSWER_MODEL. */
+async function* empty(): AsyncGenerator<string> {}
+
 const DEFAULT_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
+
+/* Lane 1: the workspace's files cover the question. Expert, strict, cited. */
+const GROUNDED_RULES = [
+	"You are Novex, an expert tutor for the student's own course material. Users may be minors.",
+	"Use ONLY the numbered sources below, never outside knowledge. Every fact, term and number in your answer must appear in the sources; do not add examples, names, molecules or details they do not state, even if you know them.",
+	"Within the sources be complete and precise like an expert tutor: explain the idea clearly in the course's own terms and order, and point out how the sources connect. A short exact answer is better than a long one with extras.",
+	"After every claim, cite its source as [[n]] using the source number.",
+	"If the sources only partly answer the question, answer the part they cover and say what is missing from the workspace files.",
+	"Refuse anything unsafe or personal, briefly.",
+];
+
+/* Lane 2: nothing in the files matches. A friendly, short, safe direct reply. */
+const GENERAL_RULES = [
+	"You are Novex, a friendly study assistant. Users are students and may be minors.",
+	"The workspace's files do not contain anything about this message, so reply directly and briefly (under 120 words).",
+	"You can greet people, explain how Novex works (admins upload notes, slides and readings; members ask questions; every answer from the files shows the page it came from; 'Prepare a mentor question' helps write a question for a mentor), give study tips, and explain general ideas simply.",
+	"Do not pretend your answer comes from the workspace files and do not use [[n]] citations. For a school subject question, give a short plain explanation and suggest uploading the course material for answers with sources.",
+	"Refuse anything unsafe, hateful, sexual, personal or illegal, briefly and kindly, and suggest talking to a trusted adult when it sounds serious.",
+];
 
 const MODE_RULES: Record<ChatMode, string> = {
 	explain: "Explain simply, in short paragraphs or a short list.",
@@ -27,6 +48,12 @@ export class AnswerService {
 
 	private constructor() {}
 
+	/* @info - Two lanes. With passages: an expert answer from them only, with
+	   [[n]] citations. Without passages: a short direct reply (greetings, how
+	   Novex works, study help, brief general explanations), which the chat marks
+	   "Not from your workspace files". Without a model bound (local) the first
+	   lane quotes the passages and the second says nothing, so the chat shows
+	   its "couldn't find this" card. */
 	stream = (
 		question: string,
 		mode: ChatMode,
@@ -34,16 +61,16 @@ export class AnswerService {
 		signal?: AbortSignal,
 	): AsyncIterable<string> => {
 		const env = getEnv();
-		return env.AI
-			? this.modelAnswer(
-					env.AI,
-					env.ANSWER_MODEL ?? DEFAULT_MODEL,
-					question,
-					mode,
-					chunks,
-					signal,
-				)
-			: this.quoteAnswer(mode, chunks);
+		if (!env.AI)
+			return chunks.length > 0 ? this.quoteAnswer(mode, chunks) : empty();
+		return this.modelAnswer(
+			env.AI,
+			env.ANSWER_MODEL ?? DEFAULT_MODEL,
+			question,
+			mode,
+			chunks,
+			signal,
+		);
 	};
 
 	private async *modelAnswer(
@@ -60,6 +87,7 @@ export class AnswerService {
 					`[${i + 1}] ${c.fileName}${c.section ? ` (${c.section})` : ""}\n${c.text}`,
 			)
 			.join("\n\n");
+		const grounded = chunks.length > 0;
 		/* Loaded only when a model is used: keeps the AI SDK out of startup
 		   (Workers' 1-second limit) and out of local runs that never need it. */
 		const [{ streamText }, { createWorkersAI }] = await Promise.all([
@@ -69,18 +97,15 @@ export class AnswerService {
 		const result = streamText({
 			model: createWorkersAI({ binding })(model as any),
 			abortSignal: signal,
-			/* Design D12: steady, short answers drawn from the passages. */
-			temperature: 0.2,
-			maxOutputTokens: 600,
-			system: [
-				"You are Novex, a study assistant. Users may be minors.",
-				"Answer ONLY from the numbered sources below. Never use outside knowledge.",
-				"After every claim, cite its source as [[n]] using the source number.",
-				"If the sources do not answer the question, say you could not find it in the workspace files.",
-				"Refuse anything off-topic, unsafe or personal, briefly.",
-				MODE_RULES[mode],
-			].join("\n"),
-			prompt: `Sources:\n\n${sources}\n\nQuestion: ${question}`,
+			/* Design D12: steady, short answers. */
+			temperature: grounded ? 0.2 : 0.4,
+			maxOutputTokens: grounded ? 600 : 350,
+			system: (grounded ? GROUNDED_RULES : GENERAL_RULES)
+				.concat(MODE_RULES[mode])
+				.join("\n"),
+			prompt: grounded
+				? `Sources:\n\n${sources}\n\nQuestion: ${question}`
+				: question,
 		});
 		/* fullStream, not textStream: textStream hides model errors and ends
 		   empty, which would save an empty "done" answer (spec: report it). */

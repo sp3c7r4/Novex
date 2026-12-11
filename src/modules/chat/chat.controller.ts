@@ -123,23 +123,23 @@ export class ChatController {
 					}),
 				});
 
-				if (chunks.length > 0) {
-					for await (const delta of this.answers.stream(
-						input.content,
-						input.mode,
-						chunks,
-						abort.signal,
-					)) {
-						if (abort.signal.aborted) {
-							status = "stopped";
-							break;
-						}
-						text += delta;
-						await stream.writeSSE({
-							event: "token",
-							data: JSON.stringify({ text: delta }),
-						});
+				/* With passages the answer is cited and strict; without, a short direct
+				   reply (see AnswerService). No model bound means no text. */
+				for await (const delta of this.answers.stream(
+					input.content,
+					input.mode,
+					chunks,
+					abort.signal,
+				)) {
+					if (abort.signal.aborted) {
+						status = "stopped";
+						break;
 					}
+					text += delta;
+					await stream.writeSSE({
+						event: "token",
+						data: JSON.stringify({ text: delta }),
+					});
 				}
 			} catch (error) {
 				if (abort.signal.aborted) status = "stopped";
