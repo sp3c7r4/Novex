@@ -30,5 +30,56 @@
 		"consumers": [
 			{ "queue": "novex-files", "max_batch_size": 10, "max_retries": 3 }
 		]
+	},
+	/* File search (openspec change add-diy-retrieval). Both run on Cloudflare
+	   only, even in `wrangler dev`, and use account quota. Create the index
+	   first (see NOVEX.md). */
+	"ai": { "binding": "AI" },
+	"vectorize": [{ "binding": "VECTORS", "index_name": "novex-chunks" }],
+	"env": {
+		/* `npm run dev`: everything local, no AI or Vectorize, so
+		   search falls back to keywords and answers quote passages. Bindings
+		   are not inherited by environments, hence the repeats. */
+		"local": {
+			"vars": {
+				"CORS_ORIGINS": "http://localhost:3002",
+				"APP_URL": "http://localhost:3002"
+			},
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "novex",
+					"database_id": "00000000-0000-0000-0000-000000000000",
+					"migrations_dir": "src/db/migrations"
+				}
+			],
+			"r2_buckets": [{ "binding": "FILES", "bucket_name": "novex-files" }],
+			"queues": {
+				"producers": [{ "binding": "FILE_QUEUE", "queue": "novex-files" }],
+				"consumers": [
+					{ "queue": "novex-files", "max_batch_size": 10, "max_retries": 3 }
+				]
+			}
+		},
+		/* Tests: like local, but no queue consumer, so each test decides when a
+		   file is processed (no background run racing the test). */
+		"test": {
+			"vars": {
+				"CORS_ORIGINS": "http://localhost:3002",
+				"APP_URL": "http://localhost:3002"
+			},
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "novex",
+					"database_id": "00000000-0000-0000-0000-000000000000",
+					"migrations_dir": "src/db/migrations"
+				}
+			],
+			"r2_buckets": [{ "binding": "FILES", "bucket_name": "novex-files" }],
+			"queues": {
+				"producers": [{ "binding": "FILE_QUEUE", "queue": "novex-files" }]
+			}
+		}
 	}
 }

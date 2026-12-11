@@ -9,6 +9,7 @@ import {
 } from "@/helpers/errors";
 import type { IWorkspace, IWorkspaceMember } from "@/interfaces";
 import { files } from "@/modules/file/file.model";
+import { IndexingService } from "@/modules/file/indexing.service";
 import { InviteService } from "@/modules/invite/invite.service";
 import { users } from "@/modules/user/user.model";
 import { WorkspaceMessage } from "./workspace.message";
@@ -175,6 +176,12 @@ export class WorkspaceService {
 	/* Rows go with it (ON DELETE CASCADE); the stored files are removed from
 	   R2 too, page by page, so nothing is left behind. */
 	remove = async (workspaceId: string) => {
+		/* Vectors are not rows: clear them while the file ids are still known. */
+		const fileIds = await getDb()
+			.select({ id: files.id })
+			.from(files)
+			.where(eq(files.workspaceId, workspaceId));
+		await IndexingService.getInstance().clearFiles(fileIds.map((f) => f.id));
 		await getDb().delete(workspaces).where(eq(workspaces.id, workspaceId));
 		const bucket = getEnv().FILES;
 		let cursor: string | undefined;

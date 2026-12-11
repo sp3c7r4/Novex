@@ -2,9 +2,18 @@ import { and, desc, eq } from "drizzle-orm";
 import { getDb, getEnv } from "@/db";
 import { throwBadRequestError, throwNotFoundError } from "@/helpers/errors";
 import type { IWorkspaceFile } from "@/interfaces";
+import { ExtractError, type ExtractFailure } from "./extract";
 import { FileMessage } from "./file.message";
 import { type FileRow, files } from "./file.model";
 import { checkUpload, cleanName, looksValid, typeOf } from "./file.rules";
+import { IndexingService } from "./indexing.service";
+
+const REASONS: Record<ExtractFailure, string> = {
+	empty: FileMessage.NO_TEXT,
+	scanned: FileMessage.SCANNED,
+	unreadable: FileMessage.UNREADABLE,
+	"too-long": FileMessage.TOO_LONG,
+};
 
 /* Bytes the consumer reads to check a file's type. */
 const SNIFF_BYTES = 64 * 1024;
@@ -87,9 +96,10 @@ export class FileService {
 		return this.toDto(row);
 	};
 
-	/* @info - Queue consumer step. Idempotent: a file that is no longer
-	   processing is left alone, so a retried message changes nothing.
-	   Stage 4 adds the search-index wait here. */
+	/* @info - Queue consumer step (openspec add-diy-retrieval, design D7).
+	   Idempotent: only a file still "processing" is touched, and indexing
+	   replaces any earlier passages. Unreadable files fail at once with a
+	   reason; other errors are thrown so the queue retries. */
 	process = async (fileId: string) => {
 		const db = getDb();
 		const [row] = await db
@@ -99,19 +109,37 @@ export class FileService {
 			.limit(1);
 		if (row?.status !== "processing") return;
 
-		const object = await getEnv().FILES.get(row.r2Key, {
-			range: { offset: 0, length: SNIFF_BYTES },
-		});
-		const head = object ? new Uint8Array(await object.arrayBuffer()) : null;
-		const error = !head
-			? FileMessage.MISSING
-			: looksValid(row.type, head)
-				? null
-				: FileMessage.UNREADABLE;
-		await db
+		const fail = (error: string) =>
+			db
+				.update(files)
+				.set({ status: "failed", error })
+				.where(eq(files.id, fileId));
+
+		const object = await getEnv().FILES.get(row.r2Key);
+		if (!object) return fail(FileMessage.MISSING);
+		const bytes = new Uint8Array(await object.arrayBuffer());
+		if (!looksValid(row.type, bytes.subarray(0, SNIFF_BYTES)))
+			return fail(FileMessage.UNREADABLE);
+
+		try {
+			const { pages } = await IndexingService.getInstance().index(row, bytes);
+			await db
+				.update(files)
+				.set({ status: "ready", error: null, pages })
+				.where(eq(files.id, fileId));
+		} catch (error) {
+			if (error instanceof ExtractError) return fail(REASONS[error.reason]);
+			throw error;
+		}
+	};
+
+	/* After the queue's last retry: give up with a reason the admin can act on. */
+	giveUp = async (fileId: string) => {
+		await IndexingService.getInstance().clearFile(fileId);
+		await getDb()
 			.update(files)
-			.set({ status: error ? "failed" : "ready", error })
-			.where(eq(files.id, fileId));
+			.set({ status: "failed", error: FileMessage.TRY_AGAIN })
+			.where(and(eq(files.id, fileId), eq(files.status, "processing")));
 	};
 
 	open = async (workspaceId: string, fileId: string) => {
@@ -123,6 +151,7 @@ export class FileService {
 
 	remove = async (workspaceId: string, fileId: string) => {
 		const row = await this.find(workspaceId, fileId);
+		await IndexingService.getInstance().clearFile(row.id);
 		await getEnv().FILES.delete(row.r2Key);
 		await getDb().delete(files).where(eq(files.id, row.id));
 	};

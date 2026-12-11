@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { handleFileQueue } from "@/modules/file";
+import notesPdf from "./fixtures/notes-pdf";
 import { call, json, signUp } from "./helpers";
 
 const auth = (token: string, extra: RequestInit = {}) => ({
@@ -69,18 +70,20 @@ const listFiles = async (token: string, workspaceId: string) =>
 describe("files", () => {
 	it("admin uploads a PDF: stored, listed as processing, then ready after the queue check", async () => {
 		const { admin, member, workspace } = await setup();
+		/* A real PDF with a text layer: the queue now extracts and indexes it. */
+		const real = Uint8Array.from(atob(notesPdf), (c) => c.charCodeAt(0));
 		const res = await upload(
 			admin.accessToken,
 			workspace.id,
 			"Cell Division.pdf",
-			PDF,
+			real,
 		);
 		expect(res.status).toBe(201);
 		const { file } = ((await res.json()) as any).data;
 		expect(file).toMatchObject({
 			name: "Cell Division.pdf",
 			type: "pdf",
-			sizeBytes: PDF.length,
+			sizeBytes: real.length,
 			status: "processing",
 		});
 
