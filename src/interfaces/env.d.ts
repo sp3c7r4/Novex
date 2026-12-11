@@ -1,10 +1,8 @@
-/* @info - Bindings that only exist once file search is switched on (Stage 4).
-   Optional on purpose: without them chat runs on the local keyword search and
-   a quote-the-sources answer, so local development needs no Cloudflare quota. */
+/* @info - Settings that are optional on purpose. AI and VECTORS come from
+   wrangler.jsonc (generated as optional); without them chat runs on the local
+   keyword search and quote answers. */
 declare global {
 	interface Env {
-		AI?: Ai;
-		AI_SEARCH_INSTANCE?: string;
 		ANSWER_MODEL?: string;
 		/* Email through SES (MAIL_MODE=ses). Secrets: wrangler secret put. */
 		AWS_REGION?: string;

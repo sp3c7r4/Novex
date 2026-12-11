@@ -67,6 +67,9 @@ export class AnswerService {
 		const result = streamText({
 			model: createWorkersAI({ binding })(model as any),
 			abortSignal: signal,
+			/* Design D12: steady, short answers drawn from the passages. */
+			temperature: 0.2,
+			maxOutputTokens: 600,
 			system: [
 				"You are Novex, a study assistant. Users may be minors.",
 				"Answer ONLY from the numbered sources below. Never use outside knowledge.",
@@ -77,7 +80,12 @@ export class AnswerService {
 			].join("\n"),
 			prompt: `Sources:\n\n${sources}\n\nQuestion: ${question}`,
 		});
-		yield* result.textStream;
+		/* fullStream, not textStream: textStream hides model errors and ends
+		   empty, which would save an empty "done" answer (spec: report it). */
+		for await (const part of result.fullStream) {
+			if (part.type === "text-delta") yield part.text;
+			else if (part.type === "error") throw part.error;
+		}
 	}
 
 	private async *quoteAnswer(mode: ChatMode, chunks: IChunk[]) {

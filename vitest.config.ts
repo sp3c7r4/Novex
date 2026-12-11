@@ -13,6 +13,10 @@ export default defineConfig(async () => {
 			alias: {
 				"@": path.resolve(import.meta.dirname, "src"),
 				"@app": path.resolve(import.meta.dirname, "app"),
+				"@vercel/oidc": path.resolve(
+					import.meta.dirname,
+					"tests/stubs/vercel-oidc.ts",
+				),
 			},
 		},
 		plugins: [
@@ -27,6 +31,10 @@ export default defineConfig(async () => {
 				},
 			}),
 		],
-		test: { setupFiles: ["./tests/apply-migrations.ts"] },
+		test: {
+			setupFiles: ["./tests/apply-migrations.ts"],
+			/* PDF parsing and the first AI SDK load are slow in workerd. */
+			testTimeout: 20_000,
+		},
 	};
 });

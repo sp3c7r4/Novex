@@ -1,7 +1,9 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb, getEnv } from "@/db";
 import type { IChunk } from "@/interfaces";
 import { type FileRow, files } from "@/modules/file/file.model";
+import { fileChunks } from "@/modules/file/file-chunk.model";
+import { IndexingService } from "@/modules/file/indexing.service";
 
 const STOPWORDS = new Set(
 	"the a an and or of to in on for is are was were be been what which who how why when where does do did this that these those with from about into your you me my i it its can could should would will explain tell give".split(
@@ -21,12 +23,18 @@ const terms = (text: string) => [
 /* A passage must share at least this share of the question's terms. */
 const MIN_COVERAGE = 0.34;
 const MAX_CHUNKS = 4;
+/* Vector search (design D8): candidates asked for, and the lowest cosine
+   score kept. shortcut: 0.55 is a starting value for bge-small; tune it with
+   the evaluation set (Stage 7). */
+const TOP_K = 10;
+export const MIN_SCORE = 0.55;
 /* Local search reads at most this much of each file. */
 const LOCAL_READ_BYTES = 512 * 1024;
 
 /* @info - The one retrieval seam (spec: retrieve(workspaceId, query)), so the
    backend behind it can change without touching chat. Two backends:
-   - AI Search, when AI and AI_SEARCH_INSTANCE are bound (Stage 4);
+   - vector search (Workers AI embeddings + Vectorize) when AI and VECTORS
+     are bound;
    - otherwise a local keyword search over the workspace's ready Markdown and
      text files in R2, so development and tests run with no Cloudflare quota.
    Either way only files of this workspace can come back: the workspace is
@@ -58,52 +66,62 @@ export class RetrievalService {
 			);
 		if (ready.length === 0) return [];
 
-		const env = getEnv();
-		const chunks =
-			env.AI && env.AI_SEARCH_INSTANCE
-				? await this.aiSearch(workspaceId, query, ready)
-				: await this.localSearch(query, ready);
+		const chunks = IndexingService.getInstance().hasVectors()
+			? await this.vectorSearch(workspaceId, query, onlyFileId)
+			: await this.localSearch(query, ready);
 		return chunks.slice(0, MAX_CHUNKS);
 	};
 
-	/* shortcut: AI Search request shape follows its docs as of Dec 2026 and is
-	   untested here (no remote binding in dev); verify when Stage 4 enables it. */
-	private aiSearch = async (
+	/* @info - Design D2/D8: embed the question, search vectors filtered to this
+	   workspace (and file), drop weak scores, then read the passages from D1.
+	   The D1 read is the security boundary: only passages of ready files in
+	   this same workspace survive, whatever the index returned. */
+	private vectorSearch = async (
 		workspaceId: string,
 		query: string,
-		ready: FileRow[],
+		onlyFileId?: string | null,
 	): Promise<IChunk[]> => {
-		const env = getEnv();
-		const byKey = new Map(ready.map((f) => [f.r2Key, f]));
-		const prefix = `workspaces/${workspaceId}/`;
-		/* The Ai type does not declare AI Search yet. */
-		const search = (env.AI as any).autorag(env.AI_SEARCH_INSTANCE);
-		const result = await search.search({
-			query,
-			max_num_results: 8,
-			ranking_options: { score_threshold: 0.4 },
-			filters: {
-				type: "and",
-				filters: [
-					{ type: "gt", key: "folder", value: prefix },
-					{ type: "lte", key: "folder", value: `${prefix}z` },
-				],
+		const [vector] = await IndexingService.getInstance().embed([query]);
+		if (!vector) return [];
+		const VECTORS = getEnv().VECTORS as VectorizeIndex;
+		const result = await VECTORS.query(vector, {
+			topK: TOP_K,
+			returnMetadata: "none",
+			filter: {
+				workspaceId: { $eq: workspaceId },
+				...(onlyFileId && { fileId: { $eq: onlyFileId } }),
 			},
 		});
-		const out: IChunk[] = [];
-		for (const hit of result?.data ?? []) {
-			const file = byKey.get(hit.filename);
-			if (!file || !String(hit.filename).startsWith(prefix)) continue;
-			out.push({
-				fileId: file.id,
-				fileName: file.name,
-				text: (hit.content ?? [])
-					.map((c: { text: string }) => c.text)
-					.join("\n"),
-				score: Number(hit.score ?? 0),
-			});
-		}
-		return out;
+		const scores = new Map(
+			result.matches
+				.filter((m) => m.score >= MIN_SCORE)
+				.map((m) => [m.id, m.score]),
+		);
+		if (scores.size === 0) return [];
+
+		const rows = await getDb()
+			.select({ chunk: fileChunks, fileName: files.name })
+			.from(fileChunks)
+			.innerJoin(files, eq(files.id, fileChunks.fileId))
+			.where(
+				and(
+					inArray(fileChunks.id, [...scores.keys()]),
+					eq(fileChunks.workspaceId, workspaceId),
+					eq(files.workspaceId, workspaceId),
+					eq(files.status, "ready"),
+					...(onlyFileId ? [eq(files.id, onlyFileId)] : []),
+				),
+			);
+		return rows
+			.map(({ chunk, fileName }) => ({
+				fileId: chunk.fileId,
+				fileName,
+				text: chunk.text,
+				score: scores.get(chunk.id) ?? 0,
+				...(chunk.page != null && { page: chunk.page }),
+				...(chunk.section && { section: chunk.section }),
+			}))
+			.sort((a, b) => b.score - a.score);
 	};
 
 	private localSearch = async (query: string, ready: FileRow[]) => {

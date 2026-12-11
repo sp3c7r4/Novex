@@ -26,17 +26,41 @@ export const embed = (text: string) => {
 const cosine = (a: number[], b: number[]) =>
 	a.reduce((s, x, i) => s + x * (b[i] ?? 0), 0);
 
-export const fakeAi = (opts: { fail?: boolean } = {}) => {
+/* Embedding calls return vectors. Any other model is the answer model: it
+   streams `reply` the way Workers AI does (`data: {"response": ...}` lines,
+   then `data: [DONE]`), or throws when `failModel` is set. Every call is
+   recorded, so tests can check the prompt and count model calls. */
+export const fakeAi = (
+	opts: { fail?: boolean; failModel?: boolean; reply?: string } = {},
+) => {
 	const calls: { model: string; texts: string[] }[] = [];
+	const modelCalls: { model: string; input: any }[] = [];
 	return {
 		calls,
-		run: async (model: string, input: { text?: string[] }) => {
-			if (opts.fail) throw new Error("Workers AI unavailable");
-			calls.push({ model, texts: input.text ?? [] });
-			return {
-				shape: [input.text?.length ?? 0, DIMS],
-				data: (input.text ?? []).map(embed),
-			};
+		modelCalls,
+		run: async (model: string, input: any) => {
+			if (model.includes("bge-")) {
+				if (opts.fail) throw new Error("Workers AI unavailable");
+				const texts: string[] = input.text ?? [];
+				calls.push({ model, texts });
+				return { shape: [texts.length, DIMS], data: texts.map(embed) };
+			}
+			modelCalls.push({ model, input });
+			if (opts.failModel) throw new Error("model unavailable");
+			const words = (
+				opts.reply ?? "Metaphase lines up chromosomes [[1]]."
+			).split(/(?<= )/);
+			const enc = new TextEncoder();
+			return new ReadableStream({
+				start(controller) {
+					for (const w of words)
+						controller.enqueue(
+							enc.encode(`data: ${JSON.stringify({ response: w })}\n\n`),
+						);
+					controller.enqueue(enc.encode("data: [DONE]\n\n"));
+					controller.close();
+				},
+			});
 		},
 	};
 };
