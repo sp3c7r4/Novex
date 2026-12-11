@@ -1,7 +1,9 @@
 import { getEnv } from "@/db";
 import type { ChatMode, IChunk } from "@/interfaces";
 
-const DEFAULT_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+/* Cloudflare retired Llama 3.1 8B on 2026-05-30; this is the cheapest current
+   instruction model in `wrangler ai models list`. Override with ANSWER_MODEL. */
+const DEFAULT_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
 
 const MODE_RULES: Record<ChatMode, string> = {
 	explain: "Explain simply, in short paragraphs or a short list.",

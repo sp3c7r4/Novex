@@ -34,8 +34,10 @@
 	/* File search (openspec change add-diy-retrieval). Both run on Cloudflare
 	   only, even in `wrangler dev`, and use account quota. Create the index
 	   first (see NOVEX.md). */
-	"ai": { "binding": "AI" },
-	"vectorize": [{ "binding": "VECTORS", "index_name": "novex-chunks" }],
+	"ai": { "binding": "AI", "remote": true },
+	"vectorize": [
+		{ "binding": "VECTORS", "index_name": "novex-chunks", "remote": true }
+	],
 	"env": {
 		/* `npm run dev`: everything local, no AI or Vectorize, so
 		   search falls back to keywords and answers quote passages. Bindings
