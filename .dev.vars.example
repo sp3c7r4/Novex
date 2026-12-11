@@ -1,0 +1,2 @@
+# Secrets for `wrangler dev`. Copy to .dev.vars (never committed) and fill in.
+# Cloudflare: `wrangler secret put NAME` for each one.

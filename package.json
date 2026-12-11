@@ -1,0 +1,28 @@
+{
+	"name": "novex-backend",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "wrangler dev --port 8787",
+		"deploy": "wrangler deploy",
+		"test": "vitest run",
+		"check:types": "tsc --noEmit",
+		"check": "npm run check:types && biome check .",
+		"cf-typegen": "wrangler types",
+		"db:generate": "drizzle-kit generate",
+		"db:migrate:local": "wrangler d1 migrations apply novex --local"
+	},
+	"dependencies": {
+		"drizzle-orm": "^0.45.4",
+		"hono": "^5.0.1",
+		"http-status-codes": "^2.3.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.10",
+		"drizzle-kit": "^0.31.11",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.2",
+		"wrangler": "^4.173.1"
+	}
+}
