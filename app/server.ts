@@ -1,11 +1,14 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { errorHandler } from "@/middlewares/error";
-import { routeNotFound } from "@/middlewares/route-not-found";
-import { router } from "@/routes/router";
+import { dbContext, errorHandler, routeNotFound } from "@/middlewares";
+import { router } from "@/routes";
 
+/* @info - Hive's app/server.ts as a Worker. No serve(), ports or process
+   signals: Cloudflare calls fetch() per request. No Bull board: queues are
+   Cloudflare Queues, watched in the dashboard. */
 export const app = new Hono<{ Bindings: Env }>({ strict: false });
 
+/** @info - CORS middleware (origins from the CORS_ORIGINS var) */
 app.use("*", (c, next) =>
 	cors({
 		origin: c.env.CORS_ORIGINS.split(","),
@@ -15,6 +18,11 @@ app.use("*", (c, next) =>
 	})(c, next),
 );
 
+app.use("*", dbContext);
+
 app.route("/api/v1", router);
+
 app.notFound(routeNotFound);
 app.onError(errorHandler);
+
+export default app satisfies ExportedHandler<Env>;

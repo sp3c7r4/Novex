@@ -1,2 +1,3 @@
 # Secrets for `wrangler dev`. Copy to .dev.vars (never committed) and fill in.
-# Cloudflare: `wrangler secret put NAME` for each one.
+# Cloudflare: `wrangler secret put JWT_SECRET` before the first deploy.
+JWT_SECRET=

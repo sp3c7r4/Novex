@@ -7,12 +7,13 @@
 		"moduleResolution": "bundler",
 		"verbatimModuleSyntax": true,
 		"noEmit": true,
+		"types": ["@cloudflare/vitest-plugin/types"],
 		"strict": true,
 		"skipLibCheck": true,
 		"noFallthroughCasesInSwitch": true,
 		"noUncheckedIndexedAccess": true,
 		"noImplicitOverride": true,
-		"paths": { "@/*": ["./src/*"] }
+		"paths": { "@/*": ["./src/*"], "@app/*": ["./app/*"] }
 	},
-	"include": ["src", "tests", "worker-configuration.d.ts", "*.ts"]
+	"include": ["app", "src", "tests", "worker-configuration.d.ts", "*.ts"]
 }
