@@ -1,6 +1,8 @@
 export const FileMessage = {
 	UPLOADED: "File uploaded. It will be ready to search in a moment.",
 	DELETED: "File deleted.",
+	REINDEXING:
+		"Files are being processed again. They will be searchable in a few minutes.",
 	NOT_FOUND: "File not found.",
 	NO_FILE: "Choose a file to upload.",
 	BAD_TYPE:

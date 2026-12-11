@@ -23,5 +23,7 @@ fileRouter.post(
 	}),
 	controller.upload,
 );
+/* Specific paths before :fileId. */
+fileRouter.post("/reindex", requireAdmin, controller.reindex);
 fileRouter.get("/:fileId/content", requireMember, controller.download);
 fileRouter.delete("/:fileId", requireAdmin, controller.remove);

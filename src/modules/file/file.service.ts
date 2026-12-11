@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb, getEnv } from "@/db";
 import { throwBadRequestError, throwNotFoundError } from "@/helpers/errors";
 import type { IWorkspaceFile } from "@/interfaces";
@@ -140,6 +140,29 @@ export class FileService {
 			.update(files)
 			.set({ status: "failed", error: FileMessage.TRY_AGAIN })
 			.where(and(eq(files.id, fileId), eq(files.status, "processing")));
+	};
+
+	/* @info - Design D13: files uploaded before search existed are "ready"
+	   with no passages. Puts every ready or failed file of the workspace back
+	   through the queue. Queue batches are at most 100 messages. */
+	reindex = async (workspaceId: string) => {
+		const rows = await getDb()
+			.update(files)
+			.set({ status: "processing", error: null })
+			.where(
+				and(
+					eq(files.workspaceId, workspaceId),
+					inArray(files.status, ["ready", "failed"]),
+				),
+			)
+			.returning({ id: files.id });
+		const queue = getEnv().FILE_QUEUE;
+		for (let i = 0; i < rows.length; i += 100) {
+			await queue.sendBatch(
+				rows.slice(i, i + 100).map((r) => ({ body: { fileId: r.id } })),
+			);
+		}
+		return rows.length;
 	};
 
 	open = async (workspaceId: string, fileId: string) => {

@@ -61,6 +61,12 @@ export class FileController {
 		});
 	};
 
+	reindex = async (c: Context) =>
+		sendSuccessResponse(c, {
+			message: FileMessage.REINDEXING,
+			count: await this.service.reindex(c.get("workspace").id),
+		});
+
 	remove = async (c: Context) => {
 		await this.service.remove(
 			c.get("workspace").id,

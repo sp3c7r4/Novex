@@ -201,3 +201,45 @@ describe("indexing pipeline", () => {
 		expect(await chunkIds(b.id)).toHaveLength(0);
 	});
 });
+
+describe("reindex", () => {
+	it("puts ready and failed files back to processing, admins only", async () => {
+		const { admin, member, outsider, workspace } = await team();
+		const bindings = { AI: fakeAi(), VECTORS: fakeVectorize() };
+		const ready = await upload(
+			admin.accessToken,
+			workspace.id,
+			"Notes.md",
+			"# A\nMitosis.",
+		);
+		const failed = await upload(
+			admin.accessToken,
+			workspace.id,
+			"Scan.pdf",
+			bytes(scanned),
+		);
+		await deliver(ready.id, bindings);
+		await deliver(failed.id, bindings);
+
+		const run = (token: string) =>
+			call(
+				`/api/v1/workspaces/${workspace.id}/files/reindex`,
+				bearer(token, { method: "POST" }),
+			);
+		expect((await run(member.accessToken)).status).toBe(403);
+		expect((await run(outsider.accessToken)).status).toBe(404);
+		const res = await run(admin.accessToken);
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as any).data.count).toBe(2);
+		expect((await fileRow(ready.id))?.status).toBe("processing");
+		expect(await fileRow(failed.id)).toMatchObject({
+			status: "processing",
+			error: null,
+		});
+
+		/* The queued run indexes it again, with one set of passages. */
+		await deliver(ready.id, bindings);
+		expect(await fileRow(ready.id)).toMatchObject({ status: "ready" });
+		expect(await chunkIds(ready.id)).toHaveLength(1);
+	});
+});
