@@ -121,13 +121,15 @@ export class RetrievalService {
 			const text = await object.text();
 			let section: string | undefined;
 			for (const block of text.split(/\n\s*\n/)) {
-				const trimmed = block.trim();
+				/* Heading lines name the section; the passage is the rest. */
+				const lines = block.trim().split("\n");
+				const heading = lines.find((l) => /^#{1,6}\s+/.test(l));
+				if (heading) section = heading.replace(/^#{1,6}\s+/, "").trim();
+				const trimmed = lines
+					.filter((l) => !/^#{1,6}\s+/.test(l))
+					.join("\n")
+					.trim();
 				if (!trimmed) continue;
-				const heading = trimmed.match(/^#{1,6}\s+(.+)$/m)?.[1];
-				if (heading && trimmed.split("\n").length === 1) {
-					section = heading.trim();
-					continue;
-				}
 				const have = new Set(terms(trimmed));
 				const hits = wanted.filter((w) => have.has(w)).length;
 				const coverage = hits / wanted.length;
@@ -137,7 +139,7 @@ export class RetrievalService {
 					fileName: file.name,
 					text: trimmed.slice(0, 1200),
 					score: coverage,
-					...((heading ?? section) && { section: heading ?? section }),
+					...(section && { section }),
 				});
 			}
 		}

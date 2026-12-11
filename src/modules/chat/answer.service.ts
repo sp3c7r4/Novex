@@ -88,7 +88,10 @@ export class AnswerService {
 					? "Here is what the files say. Note what is still unclear to ask your mentor:"
 					: "Here is what the workspace files say:";
 		const body = chunks
-			.map((c, i) => `> ${c.text.replace(/\n/g, "\n> ")} [[${i + 1}]]`)
+			.map(
+				(c, i) =>
+					`**${c.fileName}${c.section ? `, ${c.section}` : ""}:** ${c.text.replace(/\s*\n\s*/g, " ")} [[${i + 1}]]`,
+			)
 			.join("\n\n");
 		const text = `${lead}\n\n${body}`;
 		for (const piece of text.split(/(\s+)/)) yield piece;
