@@ -9,8 +9,9 @@ import { ExtractError, type TextBlock } from "./extract";
 
 export const TARGET = 1200;
 export const OVERLAP = 150;
-/* Design D4: more passages than this and the file is refused, not cut. */
-export const MAX_CHUNKS = 500;
+/* Design D4: more passages than this and the file is refused, not cut.
+   2000 leaves room for a whole course pack, and stays 40 embedding batches. */
+export const MAX_CHUNKS = 2000;
 
 export interface Chunk {
 	ordinal: number;

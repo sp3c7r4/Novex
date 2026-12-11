@@ -7,8 +7,10 @@ export const FileMessage = {
 	NO_FILE: "Choose a file to upload.",
 	BAD_TYPE:
 		"Upload a PDF, Word (.docx), PowerPoint (.pptx), Markdown or text file.",
-	TOO_BIG_RICH: "PDF, Word and PowerPoint files can be at most 4 MB.",
+	TOO_BIG_RICH: "PDF, Word and PowerPoint files can be at most 25 MB.",
 	TOO_BIG_TEXT: "Markdown and text files can be at most 10 MB.",
+	TOO_BIG:
+		"That file is too large. PDF, Word and PowerPoint stop at 25 MB, text files at 10 MB.",
 	EMPTY: "This file is empty.",
 	UNREADABLE:
 		"This file could not be read. Check it opens on your computer, then upload it again.",

@@ -18,8 +18,8 @@ fileRouter.post(
 	requireAdmin,
 	/* Reject oversized bodies before reading them; per-type limits follow. */
 	bodyLimit({
-		maxSize: 11 * 1024 * 1024,
-		onError: () => throwBadRequestError(FileMessage.TOO_BIG_TEXT),
+		maxSize: 26 * 1024 * 1024,
+		onError: () => throwBadRequestError(FileMessage.TOO_BIG),
 	}),
 	controller.upload,
 );

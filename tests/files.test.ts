@@ -128,7 +128,7 @@ describe("files", () => {
 		expect(
 			(await upload(admin.accessToken, workspace.id, "empty.txt", "")).status,
 		).toBe(400);
-		const big = new Uint8Array(4 * 1024 * 1024 + 1);
+		const big = new Uint8Array(25 * 1024 * 1024 + 1);
 		big.set(PDF);
 		const tooBig = await upload(
 			admin.accessToken,
@@ -137,7 +137,7 @@ describe("files", () => {
 			big,
 		);
 		expect(tooBig.status).toBe(400);
-		expect(((await tooBig.json()) as any).error.message).toContain("4 MB");
+		expect(((await tooBig.json()) as any).error.message).toContain("25 MB");
 	});
 
 	it("only admins upload and delete; members read; outsiders get 404", async () => {

@@ -3,12 +3,14 @@ import { FILE_TYPES, type FileType } from "./file.model";
 
 const MB = 1024 * 1024;
 
-/* @info - Limits from the retrieval backend (AI Search): rich formats without
-   OCR up to 4 MiB, plain text up to 10 MiB. */
+/* @info - Limits for our own pipeline: 25 MiB covers a whole course pack;
+   the passage cap is what keeps one file's cost bounded (2000 passages is 40
+   embedding batches in the queue). */
+/** PDF, Word and PowerPoint files can be at most 25 MB. */
 export const MAX_BYTES: Record<FileType, number> = {
-	pdf: 4 * MB,
-	docx: 4 * MB,
-	pptx: 4 * MB,
+	pdf: 25 * MB,
+	docx: 25 * MB,
+	pptx: 25 * MB,
 	md: 10 * MB,
 	txt: 10 * MB,
 };
