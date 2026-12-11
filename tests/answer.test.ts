@@ -138,6 +138,26 @@ describe("answers from the model", () => {
 		expect(prompt).not.toContain("do not contain anything about this message");
 	});
 
+	it("remembers the earlier turns, and searches with them when the follow-up is short", async () => {
+		const ai = fakeAi({ reply: "They line up along the middle. [[1]]" });
+		const { ask } = await setup(ai);
+		await ask(Q);
+		/* Shares no word with the note, so it only retrieves with the earlier turn. */
+		const followUp = await ask("and the third one?");
+
+		expect(ai.modelCalls).toHaveLength(2);
+		expect(JSON.stringify(ai.modelCalls[0]?.input)).not.toContain(
+			"Earlier turns",
+		);
+		const second = JSON.stringify(ai.modelCalls[1]?.input);
+		expect(second).toContain("Earlier turns");
+		expect(second).toContain("Student:");
+		expect(second).toContain("During metaphase the chromosomes line up");
+		expect(followUp.find((e) => e.event === "citations")?.data).toMatchObject({
+			grounded: true,
+		});
+	});
+
 	it("says nothing when no model is bound and nothing matches", async () => {
 		const noModel = await setupNoModel();
 		const events = await noModel("hi");

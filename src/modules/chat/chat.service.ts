@@ -9,6 +9,7 @@ import type {
 	ISourceRef,
 } from "@/interfaces";
 import { files } from "@/modules/file/file.model";
+import type { ITurn } from "./answer.service";
 import { ChatMessages } from "./chat.message";
 import {
 	type ChatRow,
@@ -19,6 +20,9 @@ import {
 } from "./chat.model";
 import type { AskInput } from "./chat.schema";
 import { RetrievalService } from "./retrieval.service";
+
+/* Earlier turns sent to the model as context (not as a source of facts). */
+export const HISTORY_TURNS = 6;
 
 export class ChatService {
 	private static instance: ChatService;
@@ -136,7 +140,8 @@ export class ChatService {
 	};
 
 	/* @info - First half of answering: save the question, title a new chat,
-	   and find the passages. The controller streams the rest. */
+	   find the passages, and hand back the earlier turns so a follow-up can
+	   refer to them. */
 	prepare = async (chat: ChatRow, input: AskInput) => {
 		const db = getDb();
 		let scope: ISourceRef | undefined;
@@ -153,6 +158,17 @@ export class ChatService {
 				.limit(1);
 			if (file) scope = { fileId: file.id, title: file.name };
 		}
+
+		const prior = await db
+			.select({ role: messages.role, content: messages.content })
+			.from(messages)
+			.where(eq(messages.chatId, chat.id))
+			.orderBy(desc(messages.createdAt))
+			.limit(HISTORY_TURNS);
+		const history: ITurn[] = prior.reverse().map((row) => ({
+			role: row.role === "user" ? "user" : "assistant",
+			content: row.content,
+		}));
 
 		const [question] = await db
 			.insert(messages)
@@ -176,18 +192,28 @@ export class ChatService {
 			})
 			.where(eq(chats.id, chat.id));
 
+		/* A follow-up like "and the third one?" retrieves nothing on its own, so
+		   a short question is searched together with what came before it. */
+		const lastUser = [...history]
+			.reverse()
+			.find((turn) => turn.role === "user");
+		const searchText =
+			lastUser && input.content.length < 60
+				? `${lastUser.content.slice(0, 300)} ${input.content}`
+				: input.content;
+
 		/* A mention scopes the search to that file; a mentioned file that is
 		   not ready gives no passages, so the answer is the honest fallback. */
 		const chunks = input.mentionFileId
 			? scope
 				? await this.retrieval.retrieve(
 						chat.workspaceId,
-						input.content,
+						searchText,
 						scope.fileId,
 					)
 				: []
-			: await this.retrieval.retrieve(chat.workspaceId, input.content);
-		return { question, chunks };
+			: await this.retrieval.retrieve(chat.workspaceId, searchText);
+		return { question, chunks, history };
 	};
 
 	citationsOf = (workspaceId: string, chunks: IChunk[]): ICitation[] =>

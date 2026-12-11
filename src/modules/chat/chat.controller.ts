@@ -129,6 +129,7 @@ export class ChatController {
 					input.content,
 					input.mode,
 					chunks,
+					prepared.history,
 					abort.signal,
 				)) {
 					if (abort.signal.aborted) {

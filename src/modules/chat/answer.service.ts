@@ -7,12 +7,36 @@ async function* empty(): AsyncGenerator<string> {}
 
 const DEFAULT_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
 
+export interface ITurn {
+	role: "user" | "assistant";
+	content: string;
+}
+
+/* Long answers would crowd out the sources; the earlier turns only need to
+   be recognisable so "it" and "that" resolve. */
+const HISTORY_CHARS = 400;
+
+const historyBlock = (history: ITurn[]) =>
+	history.length
+		? `Earlier turns (context only, never a source of facts):\n${history
+				.map((turn) => {
+					const text = turn.content.replace(/\s+/g, " ").trim();
+					const clipped =
+						text.length > HISTORY_CHARS
+							? `${text.slice(0, HISTORY_CHARS)}...`
+							: text;
+					return `${turn.role === "user" ? "Student" : "Novex"}: ${clipped}`;
+				})
+				.join("\n")}\n\n`
+		: "";
+
 /* Lane 1: the workspace's files cover the question. Expert, strict, cited. */
 const GROUNDED_RULES = [
 	"You are Novex, an expert tutor for the student's own course material. Users may be minors.",
 	"Use ONLY the numbered sources below, never outside knowledge. Every fact, term and number in your answer must appear in the sources; do not add examples, names, molecules or details they do not state, even if you know them.",
 	"Within the sources be complete and precise like an expert tutor: explain the idea clearly in the course's own terms and order, and point out how the sources connect. A short exact answer is better than a long one with extras.",
 	"After every claim, cite its source as [[n]] using the source number.",
+	"Use the earlier turns only to understand what the question refers to. Facts still come only from the sources.",
 	"If the sources only partly answer the question, answer the part they cover and say what is missing from the workspace files.",
 	"Refuse anything unsafe or personal, briefly.",
 ];
@@ -21,6 +45,7 @@ const GROUNDED_RULES = [
 const GENERAL_RULES = [
 	"You are Novex, a friendly study assistant. Users are students and may be minors.",
 	"The workspace's files do not contain anything about this message, so reply directly and briefly (under 120 words).",
+	"Earlier turns are context: keep the thread going and do not repeat what you already said unless asked.",
 	"You can greet people, explain how Novex works (admins upload notes, slides and readings; members ask questions; every answer from the files shows the page it came from; 'Prepare a mentor question' helps write a question for a mentor), give study tips, and explain general ideas simply.",
 	"Do not pretend your answer comes from the workspace files and do not use [[n]] citations. For a school subject question, give a short plain explanation and suggest uploading the course material for answers with sources.",
 	"Refuse anything unsafe, hateful, sexual, personal or illegal, briefly and kindly, and suggest talking to a trusted adult when it sounds serious.",
@@ -58,6 +83,7 @@ export class AnswerService {
 		question: string,
 		mode: ChatMode,
 		chunks: IChunk[],
+		history: ITurn[] = [],
 		signal?: AbortSignal,
 	): AsyncIterable<string> => {
 		const env = getEnv();
@@ -69,6 +95,7 @@ export class AnswerService {
 			question,
 			mode,
 			chunks,
+			history,
 			signal,
 		);
 	};
@@ -79,6 +106,7 @@ export class AnswerService {
 		question: string,
 		mode: ChatMode,
 		chunks: IChunk[],
+		history: ITurn[],
 		signal?: AbortSignal,
 	) {
 		const sources = chunks
@@ -104,8 +132,8 @@ export class AnswerService {
 				.concat(MODE_RULES[mode])
 				.join("\n"),
 			prompt: grounded
-				? `Sources:\n\n${sources}\n\nQuestion: ${question}`
-				: question,
+				? `${historyBlock(history)}Sources:\n\n${sources}\n\nQuestion: ${question}`
+				: `${historyBlock(history)}Student: ${question}`,
 		});
 		/* fullStream, not textStream: textStream hides model errors and ends
 		   empty, which would save an empty "done" answer (spec: report it). */
