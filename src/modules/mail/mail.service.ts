@@ -1,5 +1,5 @@
 import { getDb, getEnv } from "@/db";
-import type { RenderedEmail } from "@/emails";
+import { buildMime, type RenderedEmail, withInlineLogo } from "@/emails";
 import { signAwsRequest } from "@/services/aws-sigv4";
 import { devOutbox } from "./dev-outbox.model";
 
@@ -37,14 +37,16 @@ export class MailService {
 	send = async (to: string, email: RenderedEmail) => {
 		const env = getEnv();
 		if (env.MAIL_MODE === "dev-outbox") {
-			await getDb().insert(devOutbox).values({
-				id: crypto.randomUUID(),
-				to,
-				subject: email.subject,
-				body: email.text,
-				html: email.html,
-				createdAt: new Date(),
-			});
+			await getDb()
+				.insert(devOutbox)
+				.values({
+					id: crypto.randomUUID(),
+					to,
+					subject: email.subject,
+					body: email.text,
+					html: withInlineLogo(email.html),
+					createdAt: new Date(),
+				});
 			return;
 		}
 		if (!this.isConfigured()) throw new Error("Email is not set up.");
@@ -66,18 +68,15 @@ export class MailService {
 		const env = getEnv();
 		const region = env.AWS_REGION as string;
 		const url = `https://email.${region}.amazonaws.com/v2/email/outbound-emails`;
+		const from = `Novex <no-reply@${env.MAIL_DOMAIN}>`;
+		/* Raw MIME, so the logo travels inside the email (see emails/mime). */
+		const mime = new TextEncoder().encode(buildMime({ from, to, email }));
+		let bin = "";
+		for (const byte of mime) bin += String.fromCharCode(byte);
 		const body = JSON.stringify({
-			FromEmailAddress: `Novex <no-reply@${env.MAIL_DOMAIN}>`,
+			FromEmailAddress: from,
 			Destination: { ToAddresses: [to] },
-			Content: {
-				Simple: {
-					Subject: { Data: email.subject, Charset: "UTF-8" },
-					Body: {
-						Html: { Data: email.html, Charset: "UTF-8" },
-						Text: { Data: email.text, Charset: "UTF-8" },
-					},
-				},
-			},
+			Content: { Raw: { Data: btoa(bin) } },
 		});
 		const headers = await signAwsRequest({
 			method: "POST",

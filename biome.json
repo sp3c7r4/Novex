@@ -11,7 +11,8 @@
 			"**",
 			"!worker-configuration.d.ts",
 			"!.wrangler",
-			"!src/db/migrations"
+			"!src/db/migrations",
+			"!src/emails/logo.ts"
 		]
 	},
 	"formatter": {

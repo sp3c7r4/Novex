@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { app } from "@app/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inviteEmail, resetCodeEmail, welcomeEmail } from "@/emails";
+import { buildMime, encodeHeader, inviteEmail, resetCodeEmail, welcomeEmail } from "@/emails";
 import { bearer, call, json, newPerson, signUp, team } from "./helpers";
 
 afterEach(() => vi.restoreAllMocks());
@@ -52,6 +52,36 @@ describe("email templates", () => {
 		];
 		for (const e of all)
 			expect(`${e.subject}${e.html}${e.text}`).not.toMatch(/[\u2013\u2014]/);
+	});
+});
+
+describe("MIME", () => {
+	it("packs text, HTML and the inline logo the HTML points at", () => {
+		const mime = buildMime({
+			from: "Novex <no-reply@mail.example.com>",
+			to: "someone@example.com",
+			email: welcomeEmail({ name: "Ada", appUrl: "https://app.example.com" }),
+			boundary: "b",
+		});
+		expect(mime).toContain('Content-Type: multipart/related; boundary="rel_b"');
+		expect(mime).toContain('Content-Type: multipart/alternative; boundary="alt_b"');
+		expect(mime).toContain("Content-Type: image/png");
+		expect(mime).toContain("Content-ID: <novex-logo>");
+		expect(mime.split("\r\n").every((line) => line.length <= 998)).toBe(true);
+		const html = welcomeEmail({ name: "Ada", appUrl: "https://x" }).html;
+		expect(html).toContain('src="cid:novex-logo"');
+	});
+
+	it("encodes non-ASCII subjects and strips line breaks from headers", () => {
+		expect(encodeHeader("Plain subject")).toBe("Plain subject");
+		expect(encodeHeader("Adé invited you")).toMatch(/^=\?UTF-8\?B\?.+\?=$/);
+		const mime = buildMime({
+			from: "a@example.com",
+			to: "victim@example.com\r\nBcc: everyone@example.com",
+			email: welcomeEmail({ name: "A", appUrl: "https://x" }),
+			boundary: "b",
+		});
+		expect(mime).not.toMatch(/^Bcc:/m);
 	});
 });
 
@@ -112,7 +142,14 @@ describe("sending", () => {
 		const body = JSON.parse(String(init.body));
 		expect(body.FromEmailAddress).toBe("Novex <no-reply@mail.example.com>");
 		expect(body.Destination.ToAddresses).toEqual([person.email]);
-		expect(body.Content.Simple.Body.Text.Data).toMatch(/\b\d{6}\b/);
+		const mime = new TextDecoder().decode(
+			Uint8Array.from(atob(body.Content.Raw.Data), (c) => c.charCodeAt(0)),
+		);
+		expect(mime).toContain(`To: ${person.email}`);
+		expect(mime).toContain("Content-ID: <novex-logo>");
+		const textPart = mime.split("Content-Type: text/plain; charset=UTF-8")[1]?.split("--alt_")[0] ?? "";
+		const text = atob(textPart.replace(/Content-Transfer-Encoding: base64|\s/g, ""));
+		expect(text).toMatch(/\b\d{6}\b/);
 	});
 
 	it("keeps the same answer when SES fails, so it never reveals an account", async () => {
