@@ -31,12 +31,15 @@ export class ChatController {
 		);
 
 	list = async (c: Context) =>
-		sendSuccessResponse(c, {
-			threads: await this.service.list(
+		sendSuccessResponse(
+			c,
+			await this.service.list(
 				c.get("workspace").id,
 				c.get("authData").userId,
+				c.req.query("before"),
+				c.req.query("limit"),
 			),
-		});
+		);
 
 	create = async (c: Context) =>
 		sendSuccessResponse(
@@ -65,12 +68,15 @@ export class ChatController {
 	};
 
 	messages = async (c: Context) =>
-		sendSuccessResponse(c, {
-			messages: await this.service.messages(
+		sendSuccessResponse(
+			c,
+			await this.service.messages(
 				await this.own(c),
 				c.get("authData").userId,
+				c.req.query("before"),
+				c.req.query("limit"),
 			),
-		});
+		);
 
 	feedback = async (c: Context) => {
 		const { feedback, comment } = body<{

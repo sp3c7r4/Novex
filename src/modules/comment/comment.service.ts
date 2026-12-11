@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { throwForbiddenError, throwNotFoundError } from "@/helpers/errors";
 import { users } from "@/modules/user/user.model";
@@ -9,6 +9,10 @@ import {
 import { CommentMessage } from "./comment.message";
 import { type CommentRow, comments } from "./comment.model";
 import type { AddCommentInput } from "./comment.schema";
+
+/* One page of a thread. Replies need their parent on screen, so this stays a
+   window rather than a cursor: the newest page, read in order. */
+const COMMENT_PAGE = 500;
 
 /* Mirrors the frontend's WorkspaceComment. */
 export interface IComment {
@@ -46,16 +50,18 @@ export class CommentService {
 			row.mentions.length > 0 && { mentions: row.mentions }),
 	});
 
-	/* Oldest first, like a conversation. shortcut: newest 500, no cursor. */
+	/* @info - Newest page first, then read oldest first, like a conversation.
+	   Taking the oldest 500 instead would freeze the view at the start of the
+	   thread and never show a new comment. */
 	list = async (workspaceId: string) => {
 		const rows = await getDb()
 			.select({ c: comments, first: users.firstName, last: users.lastName })
 			.from(comments)
 			.innerJoin(users, eq(users.id, comments.authorId))
 			.where(eq(comments.workspaceId, workspaceId))
-			.orderBy(asc(comments.createdAt))
-			.limit(500);
-		return rows.map(({ c, first, last }) =>
+			.orderBy(desc(comments.createdAt), desc(comments.id))
+			.limit(COMMENT_PAGE);
+		return rows.reverse().map(({ c, first, last }) =>
 			this.toDto(c, `${first} ${last}`.trim()),
 		);
 	};

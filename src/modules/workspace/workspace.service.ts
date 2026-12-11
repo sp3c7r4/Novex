@@ -37,24 +37,34 @@ export class WorkspaceService {
 
 	private constructor() {}
 
-	/* Member and file counts for many workspaces in two grouped queries. */
+	/* Member and file counts for many workspaces in two grouped queries, in
+	   batches of 90: D1 allows 100 bound parameters per query, so one big
+	   IN list breaks for anyone in more than 100 workspaces. */
 	private counts = async (ids: string[]) => {
 		const out = new Map<string, { members: number; files: number }>();
 		if (ids.length === 0) return out;
-		const db = getDb();
-		const [m, f] = await Promise.all([
-			db
-				.select({ id: memberships.workspaceId, n: count() })
-				.from(memberships)
-				.where(inArray(memberships.workspaceId, ids))
-				.groupBy(memberships.workspaceId),
-			db
-				.select({ id: files.workspaceId, n: count() })
-				.from(files)
-				.where(inArray(files.workspaceId, ids))
-				.groupBy(files.workspaceId),
-		]);
 		for (const id of ids) out.set(id, { members: 0, files: 0 });
+		const db = getDb();
+		const batches: string[][] = [];
+		for (let i = 0; i < ids.length; i += 90) batches.push(ids.slice(i, i + 90));
+		const m: { id: string; n: number | bigint }[] = [];
+		const f: { id: string; n: number | bigint }[] = [];
+		for (const batch of batches) {
+			const [members, chunkFiles] = await Promise.all([
+				db
+					.select({ id: memberships.workspaceId, n: count() })
+					.from(memberships)
+					.where(inArray(memberships.workspaceId, batch))
+					.groupBy(memberships.workspaceId),
+				db
+					.select({ id: files.workspaceId, n: count() })
+					.from(files)
+					.where(inArray(files.workspaceId, batch))
+					.groupBy(files.workspaceId),
+			]);
+			m.push(...members);
+			f.push(...chunkFiles);
+		}
 		for (const r of m) out.set(r.id, { members: Number(r.n), files: 0 });
 		for (const r of f) {
 			const entry = out.get(r.id);

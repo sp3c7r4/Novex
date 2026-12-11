@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, lt, or } from "drizzle-orm";
 import { getDb } from "@/db";
+import { decodeCursor, encodeCursor, pageLimit } from "@/helpers/keyset.helper";
 import { throwNotFoundError } from "@/helpers/errors";
 import type {
 	IChatMessage,
@@ -62,15 +63,46 @@ export class ChatService {
 		...(vote?.comment && { feedbackComment: vote.comment }),
 	});
 
-	/* shortcut: newest 100 chats, no cursor; add cursor pagination with history search. */
-	list = async (workspaceId: string, userId: string) => {
+	/* @info - Newest first, one keyset page at a time. The index on
+	   (workspace, user, updatedAt) makes each page one range read. */
+	list = async (
+		workspaceId: string,
+		userId: string,
+		before?: string | null,
+		limitRaw?: string | null,
+	) => {
+		const limit = pageLimit(limitRaw);
+		const cursor = decodeCursor(before);
 		const rows = await getDb()
 			.select()
 			.from(chats)
-			.where(and(eq(chats.workspaceId, workspaceId), eq(chats.userId, userId)))
-			.orderBy(desc(chats.updatedAt))
-			.limit(100);
-		return rows.map(this.toThread);
+			.where(
+				and(
+					eq(chats.workspaceId, workspaceId),
+					eq(chats.userId, userId),
+					...(cursor
+						? [
+								or(
+									lt(chats.updatedAt, cursor.at),
+									and(
+										eq(chats.updatedAt, cursor.at),
+										lt(chats.id, cursor.id),
+									),
+								),
+							]
+						: []),
+				),
+			)
+			.orderBy(desc(chats.updatedAt), desc(chats.id))
+			.limit(limit + 1);
+		const hasMore = rows.length > limit;
+		const page = hasMore ? rows.slice(0, limit) : rows;
+		const last = page.at(-1);
+		return {
+			threads: page.map(this.toThread),
+			nextCursor:
+				hasMore && last ? encodeCursor(last.updatedAt, last.id) : null,
+		};
 	};
 
 	create = async (workspaceId: string, userId: string) => {
@@ -114,29 +146,55 @@ export class ChatService {
 		await getDb().delete(chats).where(eq(chats.id, chat.id));
 	};
 
-	messages = async (chat: ChatRow, viewerId: string) => {
-		const db = getDb();
-		const rows = await db
-			.select()
+	/* @info - One page of a chat, newest first in SQL and oldest first for the
+	   reader. The voter's feedback comes back in the same query (a join), not
+	   a second query with one bound parameter per message: D1 allows 100 per
+	   query, so that version broke at the 101st message. */
+	messages = async (
+		chat: ChatRow,
+		viewerId: string,
+		before?: string | null,
+		limitRaw?: string | null,
+	) => {
+		const limit = pageLimit(limitRaw);
+		const cursor = decodeCursor(before);
+		const rows = await getDb()
+			.select({ m: messages, vote: feedback })
 			.from(messages)
-			.where(eq(messages.chatId, chat.id))
-			.orderBy(asc(messages.createdAt));
-		const votes = rows.length
-			? await db
-					.select()
-					.from(feedback)
-					.where(
-						and(
-							eq(feedback.userId, viewerId),
-							inArray(
-								feedback.messageId,
-								rows.map((r) => r.id),
-							),
-						),
-					)
-			: [];
-		const byMessage = new Map(votes.map((v) => [v.messageId, v]));
-		return rows.map((r) => this.toMessage(r, byMessage.get(r.id)));
+			.leftJoin(
+				feedback,
+				and(
+					eq(feedback.messageId, messages.id),
+					eq(feedback.userId, viewerId),
+				),
+			)
+			.where(
+				and(
+					eq(messages.chatId, chat.id),
+					...(cursor
+						? [
+								or(
+									lt(messages.createdAt, cursor.at),
+									and(
+										eq(messages.createdAt, cursor.at),
+										lt(messages.id, cursor.id),
+									),
+								),
+							]
+						: []),
+				),
+			)
+			.orderBy(desc(messages.createdAt), desc(messages.id))
+			.limit(limit + 1);
+		const hasMore = rows.length > limit;
+		const page = hasMore ? rows.slice(0, limit) : rows;
+		const last = page.at(-1);
+		return {
+			messages: page
+				.reverse()
+				.map(({ m, vote }) => this.toMessage(m, vote ?? undefined)),
+			nextCursor: hasMore && last ? encodeCursor(last.m.createdAt, last.m.id) : null,
+		};
 	};
 
 	/* @info - First half of answering: save the question, title a new chat,
