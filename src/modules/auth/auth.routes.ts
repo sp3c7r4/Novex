@@ -10,6 +10,7 @@ import {
 	resetPasswordSchema,
 	signupSchema,
 	verifyResetCodeSchema,
+	verifySignupSchema,
 } from "./auth.schema";
 
 export const authRouter = new Hono<{ Bindings: Env }>({ strict: true });
@@ -25,7 +26,15 @@ authRouter.post(
 	"/signup",
 	zodEngine.validate.body(signupSchema),
 	metadataGrabber,
-	authController.signup,
+	authController.startSignup,
+);
+
+/* Step 2 of signup: the emailed code creates the account. */
+authRouter.post(
+	"/signup/verify",
+	zodEngine.validate.body(verifySignupSchema),
+	metadataGrabber,
+	authController.verifySignup,
 );
 
 authRouter.post(

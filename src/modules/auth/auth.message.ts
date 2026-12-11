@@ -1,6 +1,10 @@
 /* @info - User-facing strings for the auth module. No em dashes. */
 export const AuthMessage = {
 	SIGNUP_OK: "Account created.",
+	SIGNUP_SENT:
+		"We sent a 6-digit code to that email. It expires in 15 minutes.",
+	SIGNUP_UNAVAILABLE: "Sign-up by email is not available yet. Contact support.",
+	SIGNUP_TOO_MANY: "Too many sign-up codes. Try again in a few minutes.",
 	LOGIN_OK: "Signed in.",
 	REFRESH_OK: "Token refreshed.",
 	LOGOUT_OK: "Signed out.",

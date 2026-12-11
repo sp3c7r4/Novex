@@ -23,6 +23,15 @@ export const loginSchema = z.object({
 	password: z.string().min(1, "Required").max(128),
 });
 
+/* The code the signup email carried. Same shape as the reset code. */
+export const verifySignupSchema = z.object({
+	email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+	code: z
+		.string()
+		.trim()
+		.regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+
 export const forgotPasswordSchema = z.object({
 	email: z.string().trim().toLowerCase().email("Enter a valid email address"),
 });
@@ -45,4 +54,5 @@ export const onboardingSchema = z.object({
 });
 
 export type SignupInput = z.infer<typeof signupSchema>;
+export type VerifySignupInput = z.infer<typeof verifySignupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;

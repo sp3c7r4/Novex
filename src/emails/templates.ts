@@ -32,6 +32,29 @@ export const resetCodeEmail = (p: {
 	text: `Hi ${p.name},\n\nYour code is ${p.code}. It expires in ${p.expiryMinutes} minutes and works once.\n\nIf you did not ask to reset your password, ignore this email. Your password stays the same.`,
 });
 
+export const signupCodeEmail = (p: {
+	name: string;
+	code: string;
+	expiryMinutes: number;
+}): RenderedEmail => ({
+	subject: "Your Novex sign-up code",
+	html: layout({
+		preheader: `Your code is ${p.code}. It expires in ${p.expiryMinutes} minutes.`,
+		heading: "Confirm your email",
+		body: [
+			paragraph(`Hi ${p.name},`),
+			paragraph("Enter this code to finish creating your account:"),
+			code(p.code),
+			paragraph(`It expires in ${p.expiryMinutes} minutes and works once.`),
+			paragraph(
+				"If you did not ask for this, ignore this email. No account is created until the code is used.",
+			),
+		].join(""),
+		footer: "For your safety, Novex never asks for this code by phone or chat.",
+	}),
+	text: `Hi ${p.name},\n\nYour Novex sign-up code is ${p.code}. It expires in ${p.expiryMinutes} minutes and works once.\n\nIf you did not ask for this, ignore this email. No account is created until the code is used.`,
+});
+
 export const inviteEmail = (p: {
 	inviterName: string;
 	workspaceName: string;

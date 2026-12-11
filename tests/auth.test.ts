@@ -1,11 +1,40 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { call, json, newPerson, refreshCookieFrom, signUp } from "./helpers";
+import {
+	call,
+	json,
+	latestCode,
+	newPerson,
+	refreshCookieFrom,
+	signUp,
+	startSignup,
+	verifySignup,
+} from "./helpers";
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-describe("POST /auth/signup", () => {
-	it("creates the account, returns the user and an access token, sets an httpOnly refresh cookie", async () => {
-		const { res, body, person } = await signUp();
+/* How many accounts exist with this address. Signup must not create one. */
+const usersWith = async (email: string) => {
+	const row = await env.DB.prepare(
+		"SELECT COUNT(*) AS n FROM users WHERE email = ?",
+	)
+		.bind(email)
+		.first<{ n: number }>();
+	return row?.n ?? 0;
+};
+
+describe("signup: email code before the account exists", () => {
+	it("step 1 sends a code and creates no account", async () => {
+		const person = newPerson();
+		const res = await startSignup(person);
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as any).data.message).toContain("6-digit code");
+		expect(await usersWith(person.email)).toBe(0);
+		expect(await latestCode(person.email)).toMatch(/^\d{6}$/);
+	});
+
+	it("step 2 creates the account, signs in, and sets the httpOnly cookie", async () => {
+		const { res, body, person, code } = await signUp();
 		expect(res.status).toBe(201);
 		expect(body.data.user).toMatchObject({
 			email: person.email,
@@ -21,6 +50,42 @@ describe("POST /auth/signup", () => {
 		expect(cookie).toMatch(/HttpOnly/i);
 		expect(cookie).toMatch(/Path=\/api\/v1\/auth/);
 		expect(cookie).toMatch(/SameSite=Lax/i);
+
+		/* The password from the form is the one that logs in. */
+		const login = await call(
+			"/api/v1/auth/login",
+			json({ identifier: person.email, password: person.password }),
+		);
+		expect(login.status).toBe(200);
+		/* The code works once. */
+		const again = await verifySignup(person.email, code);
+		expect(again.status).toBe(400);
+	});
+
+	it("a wrong code is refused and counts, and the fifth wrong try kills the code", async () => {
+		const person = newPerson();
+		await startSignup(person);
+		const code = (await latestCode(person.email))!;
+		const wrong = code === "000000" ? "111111" : "000000";
+		for (let i = 0; i < 5; i++) {
+			expect((await verifySignup(person.email, wrong)).status).toBe(400);
+		}
+		/* Even the right code is dead now, and no account was made. */
+		expect((await verifySignup(person.email, code)).status).toBe(400);
+		expect(await usersWith(person.email)).toBe(0);
+	});
+
+	it("refuses a code that has expired", async () => {
+		const person = newPerson();
+		await startSignup(person);
+		const code = (await latestCode(person.email))!;
+		await env.DB.prepare(
+			"UPDATE signup_verifications SET expires_at = ? WHERE email = ?",
+		)
+			.bind(Date.now() - 60_000, person.email)
+			.run();
+		expect((await verifySignup(person.email, code)).status).toBe(400);
+		expect(await usersWith(person.email)).toBe(0);
 	});
 
 	it("lowercases email and username, and refuses duplicates either way", async () => {

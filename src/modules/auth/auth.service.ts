@@ -2,7 +2,7 @@ import { and, desc, eq, gt, isNull, ne, or } from "drizzle-orm";
 import { sign, verify } from "hono/jwt";
 import { getConfig } from "@/config";
 import { getDb, getEnv } from "@/db";
-import { resetCodeEmail, welcomeEmail } from "@/emails";
+import { resetCodeEmail, signupCodeEmail, welcomeEmail } from "@/emails";
 import {
 	throwBadRequestError,
 	throwConflictError,
@@ -15,9 +15,10 @@ import { MailService } from "@/modules/mail";
 import { toPublicUser, UserRepository, users } from "@/modules/user";
 import { EncryptionService, JwtService } from "@/services";
 import { AuthMessage } from "./auth.message";
-import type { LoginInput, SignupInput } from "./auth.schema";
+import type { LoginInput, SignupInput, VerifySignupInput } from "./auth.schema";
 import { authAttempts, authSessions } from "./auth-session.model";
 import { passwordResets } from "./password-reset.model";
+import { signupVerifications } from "./signup-verification.model";
 
 /* Two tabs refreshing together within this window is a race, not theft. */
 const ROTATION_GRACE_MS = 45_000;
@@ -29,6 +30,8 @@ const CODE_MAX_ATTEMPTS = 5;
 const RESET_TOKEN_TTL_S = 10 * 60;
 const RESET_EMAIL_LIMIT = 3;
 const RESET_IP_LIMIT = 10;
+const SIGNUP_EMAIL_LIMIT = 5;
+const SIGNUP_IP_LIMIT = 20;
 
 export class AuthService {
 	private static instance: AuthService;
@@ -67,7 +70,25 @@ export class AuthService {
 		};
 	};
 
-	signup = async (data: SignupInput, meta: IClientMetadata) => {
+	/* @info - Signup step 1: no account yet. The details wait in
+	   signup_verifications until the emailed code comes back, so an address
+	   nobody owns cannot become an account. A new code replaces an earlier
+	   pending one. */
+	startSignup = async (data: SignupInput, meta: IClientMetadata) => {
+		if (!MailService.getInstance().isConfigured())
+			throwServiceUnavailableError(AuthMessage.SIGNUP_UNAVAILABLE);
+
+		const emailKey = `su:${data.email}`;
+		const ipKey = `su-ip:${meta.ipAddress || "unknown"}`;
+		const [byEmail, byIp] = await Promise.all([
+			this.budget(emailKey),
+			this.budget(ipKey),
+		]);
+		if (byEmail.count >= SIGNUP_EMAIL_LIMIT || byIp.count >= SIGNUP_IP_LIMIT)
+			throwRateLimitError(AuthMessage.SIGNUP_TOO_MANY);
+		await this.recordFailure(emailKey, SIGNUP_EMAIL_LIMIT);
+		await this.recordFailure(ipKey, SIGNUP_IP_LIMIT);
+
 		const taken = await this.userRepo.findMany(
 			or(eq(users.email, data.email), eq(users.username, data.username)),
 			{ includeDeleted: true },
@@ -77,13 +98,96 @@ export class AuthService {
 		if (taken.some((u) => u.username === data.username))
 			throwConflictError(AuthMessage.USERNAME_TAKEN);
 
-		const user = await this.userRepo.create({
-			firstName: data.firstName,
-			lastName: data.lastName,
+		const db = getDb();
+		await db
+			.update(signupVerifications)
+			.set({ usedAt: new Date() })
+			.where(
+				and(
+					eq(signupVerifications.email, data.email),
+					isNull(signupVerifications.usedAt),
+				),
+			);
+
+		const id = crypto.randomUUID();
+		const code = this.freshCode();
+		await db.insert(signupVerifications).values({
+			id,
 			email: data.email,
 			username: data.username,
+			firstName: data.firstName,
+			lastName: data.lastName,
 			passwordHash: await this.encryption.hash(data.password),
+			codeHash: await this.signupCodeHash(id, code),
+			expiresAt: new Date(Date.now() + CODE_TTL_MS),
 		});
+		/* A failed send is logged and the answer stays the same; the code is
+		   simply never delivered. */
+		await MailService.getInstance().trySend(
+			data.email,
+			signupCodeEmail({
+				name: data.firstName,
+				code,
+				expiryMinutes: CODE_TTL_MS / 60_000,
+			}),
+		);
+		return { message: AuthMessage.SIGNUP_SENT };
+	};
+
+	/* @info - Signup step 2: the only place an account is created. The code is
+	   checked first, then the email and username are checked again because
+	   someone else may have claimed them while the code was in flight. */
+	verifySignup = async (input: VerifySignupInput, meta: IClientMetadata) => {
+		const db = getDb();
+		const [pending] = await db
+			.select()
+			.from(signupVerifications)
+			.where(
+				and(
+					eq(signupVerifications.email, input.email),
+					isNull(signupVerifications.usedAt),
+					gt(signupVerifications.expiresAt, new Date()),
+				),
+			)
+			.orderBy(desc(signupVerifications.createdAt))
+			.limit(1);
+		if (!pending || pending.attempts >= CODE_MAX_ATTEMPTS)
+			return throwBadRequestError(AuthMessage.CODE_INVALID);
+
+		const expected = await this.signupCodeHash(pending.id, input.code);
+		const ok = this.encryption.timingSafeEqual(
+			new TextEncoder().encode(expected),
+			new TextEncoder().encode(pending.codeHash),
+		);
+		if (!ok) {
+			await db
+				.update(signupVerifications)
+				.set({ attempts: pending.attempts + 1 })
+				.where(eq(signupVerifications.id, pending.id));
+			return throwBadRequestError(AuthMessage.CODE_INVALID);
+		}
+
+		const taken = await this.userRepo.findMany(
+			or(eq(users.email, pending.email), eq(users.username, pending.username)),
+			{ includeDeleted: true },
+		);
+		if (taken.some((u) => u.email === pending.email))
+			throwConflictError(AuthMessage.EMAIL_TAKEN);
+		if (taken.some((u) => u.username === pending.username))
+			throwConflictError(AuthMessage.USERNAME_TAKEN);
+
+		const user = await this.userRepo.create({
+			firstName: pending.firstName,
+			lastName: pending.lastName,
+			email: pending.email,
+			username: pending.username,
+			passwordHash: pending.passwordHash,
+		});
+		await db
+			.update(signupVerifications)
+			.set({ usedAt: new Date() })
+			.where(eq(signupVerifications.id, pending.id));
+
 		const tokens = await this.startSession(user.id, meta);
 		const mail = MailService.getInstance();
 		if (mail.isConfigured()) {
@@ -263,6 +367,15 @@ export class AuthService {
 
 	private codeHash = (resetId: string, code: string) =>
 		this.encryption.hmac(getConfig().jwt.secret, `reset:${resetId}:${code}`);
+
+	private signupCodeHash = (pendingId: string, code: string) =>
+		this.encryption.hmac(getConfig().jwt.secret, `signup:${pendingId}:${code}`);
+
+	private freshCode = () =>
+		String(crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000).padStart(
+			6,
+			"0",
+		);
 
 	/* @info - Always the same answer whether or not the account exists, so it
 	   cannot be used to find out who has one. Limited per typed email and per

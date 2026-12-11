@@ -31,11 +31,44 @@ export const newPerson = () => {
 	};
 };
 
+/* The newest 6-digit code mailed to this address, read from the local outbox. */
+export const latestCode = async (email: string) => {
+	const row = await env.DB.prepare(
+		'SELECT body FROM dev_outbox WHERE "to" = ? ORDER BY created_at DESC LIMIT 1',
+	)
+		.bind(email)
+		.first<{ body: string }>();
+	return row?.body.match(/\b(\d{6})\b/)?.[1];
+};
+
+/* Each fake person signs up from its own address: the signup limits are per
+   IP, and the suite creates more people than one address may. */
+let ipSeq = 0;
+const nextIp = () => ({
+	"CF-Connecting-IP": `10.${Math.floor(++ipSeq / 250) % 250}.${ipSeq % 250}`,
+});
+
+/* Signup is two steps: the form emails a code, the code creates the account. */
+export const startSignup = (person = newPerson()) =>
+	call("/api/v1/auth/signup", json(person, nextIp()));
+
+export const verifySignup = (
+	email: string,
+	code: string,
+	extra: Record<string, string> = nextIp(),
+) => call("/api/v1/auth/signup/verify", json({ email, code }, extra));
+
 export const signUp = async (person = newPerson()) => {
-	const res = await call("/api/v1/auth/signup", json(person));
+	const started = await startSignup(person);
+	if (started.status !== 200) throw new Error(`signup start ${started.status}`);
+	const code = await latestCode(person.email);
+	if (!code) throw new Error("no signup code in the outbox");
+	const res = await verifySignup(person.email, code);
 	const body = (await res.json()) as any;
 	return {
 		res,
+		started,
+		code,
 		person,
 		body,
 		accessToken: body.data?.accessToken as string,

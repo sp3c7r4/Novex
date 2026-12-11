@@ -4,7 +4,7 @@ import { StatusCodes } from "http-status-codes";
 import { getConfig } from "@/config";
 import { sendSuccessResponse } from "@/helpers";
 import { AuthMessage } from "./auth.message";
-import type { LoginInput, SignupInput } from "./auth.schema";
+import type { LoginInput, SignupInput, VerifySignupInput } from "./auth.schema";
 import { AuthService } from "./auth.service";
 
 /* @info - The refresh token never reaches page scripts: it travels only in an
@@ -37,9 +37,19 @@ export class AuthController {
 
 	private constructor() {}
 
-	signup = async (c: Context) => {
+	/* Signup step 1: nothing is created yet; the code goes out. */
+	startSignup = async (c: Context) => {
 		const body = (c.req as any).valid("json") as SignupInput;
-		const { refreshToken, ...result } = await this.authService.signup(
+		return sendSuccessResponse(
+			c,
+			await this.authService.startSignup(body, c.get("clientMetadata")),
+		);
+	};
+
+	/* Signup step 2: the code creates the account and the session. */
+	verifySignup = async (c: Context) => {
+		const body = (c.req as any).valid("json") as VerifySignupInput;
+		const { refreshToken, ...result } = await this.authService.verifySignup(
 			body,
 			c.get("clientMetadata"),
 		);
