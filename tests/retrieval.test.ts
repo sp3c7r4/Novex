@@ -5,7 +5,9 @@ import { runWithEnv } from "@/db";
 import { RetrievalService } from "@/modules/chat/retrieval.service";
 import { handleFileQueue } from "@/modules/file/file.queue";
 import { embed, fakeAi, fakeVectorize } from "./fakes";
+import docx from "./fixtures/lab-docx";
 import pdf from "./fixtures/notes-pdf";
+import pptx from "./fixtures/slides-pptx";
 import { bearer, json, readSse, team } from "./helpers";
 
 const bytes = (b64: string) =>
@@ -226,4 +228,92 @@ describe("vector retrieval", () => {
 			page: 2,
 		});
 	}, 20_000);
+});
+
+describe("local search (no AI or Vectorize bound)", () => {
+	const local = env as unknown as Env;
+	const uploadLocal = async (
+		t: Awaited<ReturnType<typeof team>>,
+		name: string,
+		data: Uint8Array | string,
+	) => {
+		const form = new FormData();
+		form.set("file", new File([data], name));
+		const res = await app.request(
+			`http://localhost/api/v1/workspaces/${t.workspace.id}/files`,
+			bearer(t.admin.accessToken, { method: "POST", body: form }),
+			local,
+		);
+		const { file } = ((await res.json()) as any).data;
+		await handleFileQueue(
+			{
+				messages: [
+					{
+						body: { fileId: file.id },
+						attempts: 1,
+						ack: vi.fn(),
+						retry: vi.fn(),
+					},
+				],
+			} as any,
+			local,
+		);
+		return file as { id: string };
+	};
+
+	it("finds text inside a PDF, a Word file and a PowerPoint, with the page", async () => {
+		const t = await team();
+		await uploadLocal(t, "Notes.pdf", bytes(pdf));
+		await uploadLocal(t, "Lab.docx", bytes(docx));
+		await uploadLocal(t, "Slides.pptx", bytes(pptx));
+
+		const metaphase = await retrieve(
+			local,
+			t.workspace.id,
+			"What happens to the chromosomes during metaphase?",
+		);
+		expect(metaphase.map((c) => c.fileName)).toEqual(
+			expect.arrayContaining(["Notes.pdf", "Lab.docx"]),
+		);
+		expect(metaphase.find((c) => c.fileName === "Notes.pdf")?.page).toBe(2);
+
+		const slide = await retrieve(
+			local,
+			t.workspace.id,
+			"Where do the light reactions happen?",
+		);
+		expect(slide[0]).toMatchObject({ fileName: "Slides.pptx", page: 1 });
+	});
+
+	it("matches a question that only names a section heading or the file", async () => {
+		const t = await team();
+		await uploadLocal(
+			t,
+			"Photosynthesis.md",
+			"# Photosynthesis\nLight reactions happen in the thylakoids.",
+		);
+		const found = await retrieve(
+			local,
+			t.workspace.id,
+			"What is Photosynthesis",
+		);
+		expect(found[0]).toMatchObject({
+			fileName: "Photosynthesis.md",
+			section: "Photosynthesis",
+		});
+	});
+
+	it("still finds nothing for greetings and other workspaces' files", async () => {
+		const a = await team();
+		const b = await team();
+		await uploadLocal(
+			a,
+			"Mitosis.md",
+			"# Mitosis\nMetaphase chromosomes line up.",
+		);
+		expect(await retrieve(local, a.workspace.id, "hi")).toEqual([]);
+		expect(
+			await retrieve(local, b.workspace.id, "metaphase chromosomes"),
+		).toEqual([]);
+	});
 });
